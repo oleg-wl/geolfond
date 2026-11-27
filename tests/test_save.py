@@ -10,7 +10,7 @@ import pytest
 
 from geolfond.api import parse_table
 from geolfond.errors import SaveError
-from geolfond.save import EXCEL_CELL_LIMIT, save
+from geolfond.save import EXCEL_CELL_LIMIT, save, save_workbook
 from geolfond.transform import transform
 
 
@@ -83,3 +83,50 @@ def test_excel_truncates_long_cells(tmp_path, df: pd.DataFrame) -> None:
 
     assert len(back.loc[0, "license_number"]) == EXCEL_CELL_LIMIT
     assert df.loc[0, "license_number"] == long_value
+
+
+def test_save_workbook_writes_all_sheets(tmp_path) -> None:
+    licenses = pd.DataFrame(
+        {"license_number": ["АБВ00001НЭ"], "reg_date": [pd.Timestamp("2020-01-01")]}
+    )
+    chains = pd.DataFrame({"chain": ["АБВ00001НЭ"], "n_licenses": [1]})
+    summary = pd.DataFrame({"показатель": ["Всего лицензий"], "значение": [1]})
+
+    path = save_workbook(
+        (("Лицензии", licenses), ("Цепочки", chains), ("Сводка", summary)),
+        out_dir=tmp_path,
+        name="asln_history",
+        dated=False,
+    )
+
+    assert path.name == "asln_history.xlsx"
+    book = pd.read_excel(path, sheet_name=None)
+    assert list(book) == ["Лицензии", "Цепочки", "Сводка"]
+    assert book["Лицензии"].loc[0, "license_number"] == "АБВ00001НЭ"
+    assert book["Лицензии"].loc[0, "reg_date"] == pd.Timestamp("2020-01-01")
+    assert book["Цепочки"].loc[0, "n_licenses"] == 1
+    assert book["Сводка"].loc[0, "значение"] == 1
+
+
+def test_save_workbook_truncates_long_cells(tmp_path) -> None:
+    long_value = "Ж" * (EXCEL_CELL_LIMIT + 10)
+    frame = pd.DataFrame({"text": [long_value, None], "number": [1, 2]})
+
+    path = save_workbook((("Лист", frame),), out_dir=tmp_path, name="probe_history", dated=False)
+    back = pd.read_excel(path)
+
+    assert len(back.loc[0, "text"]) == EXCEL_CELL_LIMIT
+    assert pd.isna(back.loc[1, "text"])
+
+
+def test_save_workbook_requires_sheets(tmp_path) -> None:
+    with pytest.raises(SaveError, match="лист"):
+        save_workbook((), out_dir=tmp_path, name="probe_history")
+
+
+def test_save_workbook_unwritable_dir(tmp_path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("не каталог", encoding="utf-8")
+
+    with pytest.raises(SaveError, match="каталог"):
+        save_workbook((("Лист", pd.DataFrame({"a": [1]})),), out_dir=blocker, name="probe")

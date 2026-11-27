@@ -15,10 +15,20 @@ log = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH: Final = Path("config.toml")
 DEFAULT_OUTPUT_DIR: Final = Path("data")
+DEFAULT_CACHE_DIR: Final = Path("data/cache")
 DEFAULT_FORMATS: Final[tuple[str, ...]] = ("xlsx",)
 DEFAULT_IMPERSONATE: Final = "chrome"
 ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
-    {"output_dir", "formats", "timeout", "retries", "verify_ssl", "proxy", "impersonate"}
+    {
+        "output_dir",
+        "cache_dir",
+        "formats",
+        "timeout",
+        "retries",
+        "verify_ssl",
+        "proxy",
+        "impersonate",
+    }
 )
 
 TEMPLATE: Final = """\
@@ -28,6 +38,10 @@ TEMPLATE: Final = """\
 
 # Каталог для сохранения выгрузок (создаётся автоматически).
 output_dir = "data"
+
+# Каталог кеша сырых ответов API. Скачанные страницы (gzip-JSON) лежат здесь,
+# поэтому повторная сборка истории идёт без обращений к серверу.
+cache_dir = "data/cache"
 
 # Форматы сохранения: "xlsx", "csv", "json". Можно указать несколько.
 formats = ["xlsx"]
@@ -58,6 +72,7 @@ class Settings:
     """Настройки запуска."""
 
     output_dir: Path = DEFAULT_OUTPUT_DIR
+    cache_dir: Path = DEFAULT_CACHE_DIR
     formats: tuple[str, ...] = DEFAULT_FORMATS
     timeout: float = 120.0
     retries: int = 3
@@ -79,12 +94,13 @@ def write_default_config(path: Path = DEFAULT_CONFIG_PATH, *, force: bool = Fals
     return path
 
 
-def _as_path(raw: dict[str, Any], path: Path) -> Path:
-    value = raw.get("output_dir")
+def _as_path(raw: dict[str, Any], path: Path, key: str, default: Path) -> Path:
+    """Каталог из конфига; отсутствующий ключ — значение по умолчанию."""
+    value = raw.get(key)
     if value is None:
-        return DEFAULT_OUTPUT_DIR
+        return default
     if not isinstance(value, str) or not value.strip():
-        raise ConfigError(f"{path}: output_dir должен быть непустой строкой")
+        raise ConfigError(f"{path}: {key} должен быть непустой строкой")
     return Path(value).expanduser()
 
 
@@ -151,7 +167,8 @@ def load_settings(path: Path = DEFAULT_CONFIG_PATH) -> Settings:
         raise ConfigError(f"{path}: proxy должен быть непустой строкой")
 
     return Settings(
-        output_dir=_as_path(raw, path),
+        output_dir=_as_path(raw, path, "output_dir", DEFAULT_OUTPUT_DIR),
+        cache_dir=_as_path(raw, path, "cache_dir", DEFAULT_CACHE_DIR),
         formats=_as_formats(raw, path),
         timeout=_as_number(raw, path, "timeout", 120.0, minimum=1),
         retries=_as_number(raw, path, "retries", 3, minimum=1),

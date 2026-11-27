@@ -29,3 +29,7 @@ class DataError(GeolfondError):
 
 class SaveError(GeolfondError):
     """Не удалось сохранить результат."""
+
+
+class CacheError(GeolfondError):
+    """Не удалось удалить или прочитать кеш сырых ответов."""

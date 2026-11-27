@@ -83,6 +83,18 @@ def test_impersonate_defaults_to_chrome() -> None:
     assert 'impersonate = "chrome"' in TEMPLATE
 
 
+def test_cache_dir_defaults_to_data_cache() -> None:
+    assert Settings().cache_dir == Path("data/cache")
+    assert 'cache_dir = "data/cache"' in TEMPLATE
+
+
+def test_cache_dir_from_config(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('cache_dir = "cache"\n', encoding="utf-8")
+
+    assert load_settings(path).cache_dir == Path("cache")
+
+
 def test_single_format_as_string(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     path.write_text('formats = "csv"\n', encoding="utf-8")
@@ -97,6 +109,7 @@ def test_single_format_as_string(tmp_path: Path) -> None:
         ('formats = []\n', "formats"),
         ('formats = ["parquet"]\n', "неизвестные форматы"),
         ('output_dir = ""\n', "output_dir"),
+        ('cache_dir = ""\n', "cache_dir"),
         ('timeout = "быстро"\n', "timeout"),
         ("retries = 0\n", "retries"),
         ('verify_ssl = "да"\n', "verify_ssl"),

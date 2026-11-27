@@ -11,9 +11,11 @@ from typing import Any
 import click
 
 from . import __version__
-from .api import AslnClient, parse_table
+from .api import DEFAULT_PAGE_SIZE, AslnClient, parse_table
+from .cache import RawCache, clear_datasets, describe_request, list_datasets
 from .config import DEFAULT_CONFIG_PATH, Settings, load_settings, write_default_config
 from .errors import GeolfondError
+from .history import build_history, summarize
 from .logging_setup import setup_logging
 from .query import (
     API_URL,
@@ -21,12 +23,13 @@ from .query import (
     DASHBOARD_GUID,
     EXTENDED_COLUMNS,
     KNOWN_VALUES,
+    LICENSE_SORT_COLUMN,
     TITLE_TO_FIELD,
     WIDGET_GUID,
     Filters,
     build_payload,
 )
-from .save import SUPPORTED_FORMATS, save
+from .save import DEFAULT_HISTORY_NAME, SUPPORTED_FORMATS, save, save_workbook
 from .structure import check_dashboard, parse_dashboard
 from .transform import transform, validate
 
@@ -83,6 +86,40 @@ def _impersonate_option(func: Callable[..., Any]) -> Callable[..., Any]:
             'пустая строка — без маскировки. По умолчанию — из конфига.'
         ),
     )(func)
+
+
+def _cache_options(func: Callable[..., Any]) -> Callable[..., Any]:
+    decorators = (
+        click.option(
+            "--cache-dir",
+            "cache_dir",
+            type=click.Path(path_type=Path, file_okay=False),
+            default=None,
+            metavar="КАТАЛОГ",
+            help="Каталог кеша сырых ответов (по умолчанию — cache_dir из конфига).",
+        ),
+        click.option(
+            "--no-cache",
+            "no_cache",
+            is_flag=True,
+            help="Не читать и не писать кеш сырых ответов.",
+        ),
+        click.option(
+            "--refresh",
+            "refresh",
+            is_flag=True,
+            help="Игнорировать готовые страницы кеша и скачать их заново.",
+        ),
+        click.option(
+            "--offline",
+            "offline",
+            is_flag=True,
+            help="Собирать результат только из кеша, без запросов к API.",
+        ),
+    )
+    for decorator in reversed(decorators):
+        func = decorator(func)
+    return func
 
 
 def _filter_options(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -158,6 +195,36 @@ def _make_client(settings: Settings, impersonate: str | None = None) -> AslnClie
     )
 
 
+def _make_cache(
+    settings: Settings,
+    cache_dir: Path | None,
+    *,
+    filters: Filters | None = None,
+    extended: bool = False,
+    sort_column: int | None = None,
+    page_size: int | None = None,
+) -> RawCache:
+    """Кеш сырых ответов под конкретный запрос к API."""
+    return RawCache.for_request(
+        cache_dir or settings.cache_dir,
+        filters=filters,
+        extended=extended,
+        sort_column=sort_column,
+        page_size=page_size,
+    )
+
+
+def _human_size(size: int) -> str:
+    """Размер в удобных единицах: ``1,2 ГБ``, ``97 МБ``, ``512 КБ``."""
+    value = float(size)
+    for unit in ("Б", "КБ", "МБ", "ГБ"):
+        if value < 1024 or unit == "ГБ":
+            number = f"{value:.0f}" if unit == "Б" else f"{value:.1f}".replace(".", ",")
+            return f"{number} {unit}"
+        value /= 1024
+    return f"{size} Б"
+
+
 #: Сколько символов значения показывать в ``geolfond debug``.
 PREVIEW_LIMIT = 120
 
@@ -191,6 +258,7 @@ def init(force: bool) -> None:
 
     click.echo(f"Конфигурация: {path.resolve()}")
     click.echo(f"Каталог выгрузок: {settings.output_dir.resolve()}")
+    click.echo(f"Каталог кеша: {settings.cache_dir.resolve()}")
 
 
 @cli.command()
@@ -211,12 +279,17 @@ def init(force: bool) -> None:
 @_out_option
 @_columns_option
 @_impersonate_option
+@_cache_options
 @_filter_options
 def download(
     config_path: Path,
     out_dir: Path | None,
     columns: str,
     impersonate: str | None,
+    cache_dir: Path | None,
+    no_cache: bool,
+    refresh: bool,
+    offline: bool,
     formats: tuple[str, ...],
     limit: int | None,
     authority: Sequence[str],
@@ -227,14 +300,25 @@ def download(
 ) -> None:
     """Скачать реестр АСЛН и сохранить в файл."""
     extended = columns == "extended"
+    if offline and (limit is not None or no_cache):
+        raise click.UsageError("--offline несовместим с --limit и --no-cache")
+    cache: RawCache | None = None
     try:
         settings = load_settings(config_path)
         filters = _make_filters(authority, status, section, group, registry_type)
+        if limit is None and not no_cache:
+            cache = _make_cache(settings, cache_dir, filters=filters, extended=extended)
         with _make_client(settings, impersonate) as client:
             table = (
                 client.fetch(limit=limit, filters=filters, extended=extended)
                 if limit is not None
-                else client.fetch_all(filters, extended=extended)
+                else client.fetch_all(
+                    filters,
+                    extended=extended,
+                    cache=cache,
+                    refresh=refresh,
+                    offline=offline,
+                )
             )
         df = transform(table)
         for problem in validate(df):
@@ -250,6 +334,142 @@ def download(
     click.echo(f"Готово: {len(df)} строк")
     for path in paths:
         click.echo(f"  {path}")
+    if cache is not None and cache.path.is_dir():
+        click.echo(f"  кеш сырых данных: {cache.path}")
+
+
+@cli.command()
+@click.option(
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Скачать только N строк (проверочный запуск без полной выгрузки).",
+)
+@click.option(
+    "--page-size",
+    type=click.IntRange(min=100),
+    default=DEFAULT_PAGE_SIZE,
+    show_default=True,
+    help="Сколько строк запрашивать за раз при полной выгрузке.",
+)
+@_config_option
+@_out_option
+@_impersonate_option
+@_cache_options
+def history(
+    config_path: Path,
+    out_dir: Path | None,
+    impersonate: str | None,
+    cache_dir: Path | None,
+    no_cache: bool,
+    refresh: bool,
+    offline: bool,
+    limit: int | None,
+    page_size: int,
+) -> None:
+    """История лицензирования: все лицензии, северная точка участка и цепочки.
+
+    В отличие от download берутся все строки реестра — без фильтров дашборда
+    (все уровни полномочий и все статусы, включая аннулированные). Результат —
+    книга Excel с листами «Лицензии», «Цепочки» и «Сводка».
+
+    Скачанные страницы сохраняются в кеш (cache_dir в конфиге), поэтому
+    повторная сборка книги идёт без обращений к API; --offline собирает
+    книгу только из кеша.
+    """
+    if offline and (limit is not None or no_cache):
+        raise click.UsageError("--offline несовместим с --limit и --no-cache")
+    filters = Filters(authority_level=(), status=())
+    cache: RawCache | None = None
+    try:
+        settings = load_settings(config_path)
+        if limit is None and not no_cache:
+            cache = _make_cache(
+                settings,
+                cache_dir,
+                filters=filters,
+                extended=True,
+                sort_column=LICENSE_SORT_COLUMN,
+                page_size=page_size,
+            )
+        with _make_client(settings, impersonate) as client:
+            if limit is not None:
+                tables = [client.fetch(limit=limit, filters=filters, extended=True)]
+            else:
+                tables = client.iter_pages(
+                    filters,
+                    extended=True,
+                    page_size=page_size,
+                    cache=cache,
+                    refresh=refresh,
+                    offline=offline,
+                )
+            licenses, chains = build_history(transform(table) for table in tables)
+        summary = summarize(licenses, chains)
+        path = save_workbook(
+            (("Лицензии", licenses), ("Цепочки", chains), ("Сводка", summary)),
+            out_dir=out_dir or settings.output_dir,
+            name=DEFAULT_HISTORY_NAME,
+        )
+    except GeolfondError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    click.echo(f"Готово: {len(licenses)} лицензий, {len(chains)} цепочек")
+    click.echo(f"  {path}")
+    if cache is not None and cache.path.is_dir():
+        click.echo(f"  кеш сырых данных: {cache.path}")
+
+
+@cli.command()
+@click.option(
+    "--dir",
+    "cache_dir",
+    type=click.Path(path_type=Path, file_okay=False),
+    default=None,
+    metavar="КАТАЛОГ",
+    help="Каталог кеша (по умолчанию — cache_dir из конфига).",
+)
+@click.option(
+    "--clear",
+    "clear",
+    is_flag=True,
+    help="Удалить наборы кеша: все или один — вместе с --name.",
+)
+@click.option(
+    "--name",
+    "name",
+    default=None,
+    metavar="НАБОР",
+    help="Имя набора кеша из списка — что удалить по --clear.",
+)
+@_config_option
+def cache(config_path: Path, cache_dir: Path | None, clear: bool, name: str | None) -> None:
+    """Показать или очистить кеш сырых ответов API."""
+    if name is not None and not clear:
+        raise click.UsageError("--name используется только вместе с --clear")
+    try:
+        settings = load_settings(config_path)
+        root = cache_dir or settings.cache_dir
+        removed = clear_datasets(root, name=name) if clear else []
+        infos = list_datasets(root)
+    except GeolfondError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if clear:
+        click.echo(f"Удалено наборов: {len(removed)}" if removed else "Удалять нечего")
+    if not infos:
+        click.echo(f"Кеш пуст: {root.resolve()}")
+        return
+    click.echo(f"Кеш: {root.resolve()}")
+    for info in infos:
+        total = "?" if info.total is None else str(info.total)
+        click.echo(f"  {info.path.name}")
+        click.echo(f"    {describe_request(info.request)}")
+        click.echo(
+            f"    строк: {info.rows} из {total}, страниц: {info.pages}, "
+            f"размер: {_human_size(info.bytes)}"
+        )
+        click.echo(f"    обновлён: {info.updated_at or '—'}")
 
 
 @cli.command()
@@ -395,7 +615,7 @@ def info() -> None:
     click.echo(
         f"Колонок в выгрузке: {len(COLUMNS)} базовых + {len(EXTENDED_COLUMNS)} дополнительных"
     )
-    click.echo("Команды: init, download, debug, guids, info")
+    click.echo("Команды: init, download, history, cache, debug, guids, info")
     click.echo("Маскировка под браузер: curl_cffi (настройка impersonate).")
 
 

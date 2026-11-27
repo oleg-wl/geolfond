@@ -15,7 +15,7 @@ import logging
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from curl_cffi import requests as curl_requests
 from curl_cffi.requests import RequestsError
@@ -26,12 +26,16 @@ from .query import (
     API_URL,
     DASHBOARD_GUID,
     HEADERS,
+    LICENSE_SORT_COLUMN,
     NO_IMPERSONATE_HEADERS,
     Filters,
     build_payload,
     dashboard_payload,
     viewer_url,
 )
+
+if TYPE_CHECKING:
+    from .cache import RawCache
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +44,10 @@ RETRY_STATUSES: Final[frozenset[int]] = frozenset({502, 503, 504})
 
 #: Профиль браузера по умолчанию (см. ``curl_cffi``: chrome, firefox, safari, edge).
 DEFAULT_IMPERSONATE: Final = "chrome"
+
+#: Размер страницы при постраничной загрузке: один запрос ≈100 МБ JSON
+#: для полной выборки с дополнительными колонками.
+DEFAULT_PAGE_SIZE: Final = 25_000
 
 
 def make_session(impersonate: str | None = DEFAULT_IMPERSONATE) -> curl_requests.Session:
@@ -54,7 +62,6 @@ def make_session(impersonate: str | None = DEFAULT_IMPERSONATE) -> curl_requests
         return curl_requests.Session(impersonate=impersonate)
     log.info('Маскировка под браузер отключена (impersonate = "")')
     return curl_requests.Session()
-
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,10 +228,15 @@ class AslnClient:
         offset: int = 0,
         filters: Filters | None = None,
         extended: bool = False,
+        sort_column: int | None = None,
     ) -> RawTable:
         """Запросить не более ``limit`` строк, начиная с ``offset``."""
         payload = build_payload(
-            limit=limit, offset=offset, filters=filters, extended=extended
+            limit=limit,
+            offset=offset,
+            filters=filters,
+            extended=extended,
+            sort_column=sort_column,
         )
         return parse_table(self.query(payload))
 
@@ -242,16 +254,119 @@ class AslnClient:
         return result
 
     def fetch_all(
-        self, filters: Filters | None = None, *, extended: bool = False
+        self,
+        filters: Filters | None = None,
+        *,
+        extended: bool = False,
+        cache: RawCache | None = None,
+        refresh: bool = False,
+        offline: bool = False,
     ) -> RawTable:
-        """Два запроса: узнать ``recordCount`` и забрать все строки."""
+        """Два запроса: узнать ``recordCount`` и забрать все строки.
+
+        С ``cache`` уже скачанная выборка берётся с диска (``refresh`` —
+        перекачать), а ``offline`` запрещает любые запросы к серверу.
+        """
+        if offline and cache is None:
+            raise ValueError("offline требует кеш: неоткуда брать строки")
+        if offline:
+            cached = cache.get(0)
+            if cached is None:
+                raise ApiError(f"в кеше {cache.path} нет выборки: запустите без --offline")
+            log.info("Из кеша: %s (%d строк)", cache.path, cached.row_count)
+            return cached
+        if cache is not None and not refresh:
+            cached = cache.get(0)
+            total = cache.total
+            if cached is not None and total is not None and cached.row_count == total:
+                log.info("Из кеша: %s (%d строк)", cache.path, cached.row_count)
+                return cached
+
         total = self.count(filters, extended=extended)
         log.info("Сервер сообщил о %d записях", total)
+        if cache is not None:
+            cache.set_total(total)
         table = self.fetch(limit=max(total, 1), filters=filters, extended=extended)
         if table.row_count != total:
             raise ApiError(
                 f"получено {table.row_count} строк из {total}: "
                 "сервер ограничивает размер одного ответа"
             )
+        if cache is not None:
+            cache.put(0, table)
         return table
 
+    def iter_pages(
+        self,
+        filters: Filters | None = None,
+        *,
+        extended: bool = False,
+        page_size: int = DEFAULT_PAGE_SIZE,
+        cache: RawCache | None = None,
+        refresh: bool = False,
+        offline: bool = False,
+    ) -> Iterator[RawTable]:
+        """Постранично забрать всю выборку — для объёмов больше одного ответа.
+
+        Страницы идут по возрастанию номера лицензии
+        (:data:`geolfond.query.LICENSE_SORT_COLUMN`): при сортировке по
+        неуникальной колонке сервер возвращает перекрывающиеся страницы.
+        Каждая страница отдаётся сразу, поэтому вызывающий код может обработать
+        её и освободить память до запроса следующей.
+
+        С ``cache`` скачанные страницы сохраняются на диск и при следующем
+        запуске берутся оттуда: прерванная выгрузка продолжается с того места,
+        где остановилась, а ``offline`` вообще не обращается к серверу.
+        """
+        if page_size < 1:
+            raise ValueError("page_size должен быть >= 1")
+        if offline and cache is None:
+            raise ValueError("offline требует кеш: неоткуда брать страницы")
+
+        if offline:
+            total = cache.total
+            if total is None:
+                raise ApiError(
+                    f"в кеше {cache.path} нет общего числа строк: запустите без --offline"
+                )
+            log.info("Офлайн-режим: %d строк из кеша %s", total, cache.path)
+        else:
+            total = self.count(filters, extended=extended)
+            log.info("Сервер сообщил о %d записях", total)
+            if cache is not None:
+                cache.set_total(total)
+
+        offset = 0
+        while offset < total:
+            limit = min(page_size, total - offset)
+            table: RawTable | None = None
+            if cache is not None and not refresh:
+                table = cache.get(offset)
+                if table is not None and table.row_count != limit:
+                    log.info(
+                        "В кеше %d строк вместо %d (offset=%d) — страница будет скачана заново",
+                        table.row_count,
+                        limit,
+                        offset,
+                    )
+                    table = None
+            if table is None:
+                if offline:
+                    raise ApiError(
+                        f"в кеше {cache.path} нет страницы offset={offset} "
+                        f"(строк {limit}): запустите без --offline"
+                    )
+                table = self.fetch(
+                    limit=limit,
+                    offset=offset,
+                    filters=filters,
+                    extended=extended,
+                    sort_column=LICENSE_SORT_COLUMN,
+                )
+                if cache is not None:
+                    cache.put(offset, table)
+            if table.row_count == 0:
+                raise ApiError(f"сервер вернул пустую страницу на offset={offset} из {total}")
+            log.debug("Страница: offset=%d, строк=%d", offset, table.row_count)
+            yield table
+            offset += table.row_count

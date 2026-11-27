@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,8 +10,16 @@ from curl_cffi.requests import RequestsError
 from curl_cffi.requests.exceptions import ImpersonateError
 
 from geolfond.api import AslnClient, make_session, parse_table
+from geolfond.cache import RawCache
 from geolfond.errors import ApiError
-from geolfond.query import API_URL, DASHBOARD_GUID, USER_AGENT, VIEWER_URL, Filters
+from geolfond.query import (
+    API_URL,
+    DASHBOARD_GUID,
+    LICENSE_SORT_COLUMN,
+    USER_AGENT,
+    VIEWER_URL,
+    Filters,
+)
 from helpers import DEFAULT_ROW, FakeResponse, FakeSession, make_body
 
 
@@ -69,6 +78,200 @@ def test_fetch_all_reports_truncated_response() -> None:
     )
     with pytest.raises(ApiError, match="получено 2 строк из 5"):
         AslnClient(session=session).fetch_all()
+
+
+def test_fetch_all_caches_selection(tmp_path: Path) -> None:
+    rows = [DEFAULT_ROW, {**DEFAULT_ROW, "Лицензия": "КРР022423НП"}]
+    cache = RawCache.for_request(tmp_path)
+    session = FakeSession(FakeResponse(body=_count_body(2)), FakeResponse(body=make_body(rows)))
+
+    table = AslnClient(session=session).fetch_all(cache=cache)
+
+    assert table.row_count == 2
+    assert cache.total == 2
+
+    quiet = FakeSession()
+    again = AslnClient(session=quiet).fetch_all(cache=cache)
+
+    assert again.row_count == 2
+    assert again.values == table.values
+    assert quiet.calls == []
+
+
+def test_fetch_all_refetches_incomplete_cache(tmp_path: Path) -> None:
+    cache = RawCache.for_request(tmp_path)
+    cache.set_total(5)
+    cache.put(0, parse_table(make_body([DEFAULT_ROW])))
+    rows = [DEFAULT_ROW, {**DEFAULT_ROW, "Лицензия": "КРР022423НП"}]
+    session = FakeSession(FakeResponse(body=_count_body(2)), FakeResponse(body=make_body(rows)))
+
+    table = AslnClient(session=session).fetch_all(cache=cache)
+
+    assert table.row_count == 2
+    assert cache.total == 2
+    assert len(session.calls) == 2
+
+
+def test_fetch_all_offline_reads_cache(tmp_path: Path) -> None:
+    cache = RawCache.for_request(tmp_path)
+    cache.set_total(1)
+    cache.put(0, parse_table(make_body([DEFAULT_ROW])))
+    session = FakeSession()
+
+    table = AslnClient(session=session).fetch_all(cache=cache, offline=True)
+
+    assert table.row_count == 1
+    assert session.calls == []
+
+
+def test_fetch_all_offline_reports_empty_cache(tmp_path: Path) -> None:
+    cache = RawCache.for_request(tmp_path)
+
+    with pytest.raises(ApiError, match="нет выборки"):
+        AslnClient(session=FakeSession()).fetch_all(cache=cache, offline=True)
+
+
+def test_iter_pages_walks_by_unique_column() -> None:
+    rows = [DEFAULT_ROW, {**DEFAULT_ROW, "Лицензия": "КРР022423НП"}]
+    session = FakeSession(
+        FakeResponse(body=_count_body(2)),
+        FakeResponse(body=make_body(rows[:1])),
+        FakeResponse(body=make_body(rows[1:], record_count=2)),
+    )
+
+    pages = list(AslnClient(session=session).iter_pages(page_size=1))
+
+    assert [page.row_count for page in pages] == [1, 1]
+    options = [call["json"]["RawOlapSettings"]["lazyLoadOptions"] for call in session.calls[1:]]
+    assert [option["offset"] for option in options] == [0, 1]
+    assert [option["limit"] for option in options] == [1, 1]
+    assert all(option["columnSorts"][0]["columnindex"] == LICENSE_SORT_COLUMN for option in options)
+
+
+def test_iter_pages_returns_nothing_for_empty_selection() -> None:
+    session = FakeSession(FakeResponse(body=_count_body(0)))
+
+    assert list(AslnClient(session=session).iter_pages()) == []
+    assert len(session.calls) == 1
+
+
+def test_iter_pages_reports_empty_page() -> None:
+    session = FakeSession(
+        FakeResponse(body=_count_body(2)),
+        FakeResponse(body=make_body([], record_count=2)),
+    )
+
+    with pytest.raises(ApiError, match="пустую страницу"):
+        list(AslnClient(session=session).iter_pages(page_size=1))
+
+
+def test_iter_pages_rejects_bad_page_size() -> None:
+    with pytest.raises(ValueError, match="page_size"):
+        list(AslnClient(session=FakeSession()).iter_pages(page_size=0))
+
+
+def _two_row_pages(rows: list[dict[str, Any]]) -> tuple[FakeResponse, ...]:
+    return (
+        FakeResponse(body=_count_body(2)),
+        FakeResponse(body=make_body(rows[:1])),
+        FakeResponse(body=make_body(rows[1:], record_count=2)),
+    )
+
+
+def test_iter_pages_caches_pages(tmp_path: Path) -> None:
+    rows = [DEFAULT_ROW, {**DEFAULT_ROW, "Лицензия": "КРР022423НП"}]
+    cache = RawCache.for_request(tmp_path, page_size=1)
+
+    first = list(
+        AslnClient(session=FakeSession(*_two_row_pages(rows))).iter_pages(page_size=1, cache=cache)
+    )
+
+    assert [page.row_count for page in first] == [1, 1]
+    assert cache.total == 2
+    assert cache.pages == [0, 1]
+    assert cache.path.is_dir()
+
+
+def test_iter_pages_reads_cache_without_requests(tmp_path: Path) -> None:
+    rows = [DEFAULT_ROW, {**DEFAULT_ROW, "Лицензия": "КРР022423НП"}]
+    cache = RawCache.for_request(tmp_path, page_size=1)
+    list(
+        AslnClient(session=FakeSession(*_two_row_pages(rows))).iter_pages(page_size=1, cache=cache)
+    )
+
+    session = FakeSession()
+    pages = list(AslnClient(session=session).iter_pages(page_size=1, cache=cache, offline=True))
+
+    assert [list(page.rows()) for page in pages] == [
+        [tuple(row[title] for title in pages[0].cols)] for row in rows
+    ]
+    assert session.calls == []
+
+
+def test_iter_pages_offline_reports_missing_page(tmp_path: Path) -> None:
+    cache = RawCache.for_request(tmp_path, page_size=1)
+    cache.set_total(2)
+    cache.put(0, parse_table(make_body([DEFAULT_ROW])))
+
+    with pytest.raises(ApiError, match="offset=1"):
+        list(AslnClient(session=FakeSession()).iter_pages(page_size=1, cache=cache, offline=True))
+
+
+def test_iter_pages_offline_without_total(tmp_path: Path) -> None:
+    cache = RawCache.for_request(tmp_path, page_size=1)
+
+    with pytest.raises(ApiError, match="общего числа строк"):
+        list(AslnClient(session=FakeSession()).iter_pages(page_size=1, cache=cache, offline=True))
+
+
+def test_iter_pages_offline_requires_cache() -> None:
+    with pytest.raises(ValueError, match="offline"):
+        list(AslnClient(session=FakeSession()).iter_pages(offline=True))
+
+
+def test_iter_pages_refresh_ignores_cache(tmp_path: Path) -> None:
+    rows = [DEFAULT_ROW, {**DEFAULT_ROW, "Лицензия": "КРР022423НП"}]
+    cache = RawCache.for_request(tmp_path, page_size=1)
+    list(
+        AslnClient(session=FakeSession(*_two_row_pages(rows))).iter_pages(page_size=1, cache=cache)
+    )
+    fresh = [{**DEFAULT_ROW, "Лицензия": "АБВ00001НЭ"}, DEFAULT_ROW]
+    session = FakeSession(*_two_row_pages(fresh))
+
+    pages = list(AslnClient(session=session).iter_pages(page_size=1, cache=cache, refresh=True))
+
+    assert len(session.calls) == 3
+    assert pages[0].values[2] == ("АБВ00001НЭ",)
+
+
+def test_iter_pages_resumes_after_interruption(tmp_path: Path) -> None:
+    rows = [DEFAULT_ROW, {**DEFAULT_ROW, "Лицензия": "КРР022423НП"}]
+    cache = RawCache.for_request(tmp_path, page_size=1)
+    cache.put(0, parse_table(make_body(rows[:1])))
+    session = FakeSession(
+        FakeResponse(body=_count_body(2)),
+        FakeResponse(body=make_body(rows[1:], record_count=2)),
+    )
+
+    pages = list(AslnClient(session=session).iter_pages(page_size=1, cache=cache))
+
+    assert [page.row_count for page in pages] == [1, 1]
+    assert len(session.calls) == 2  # count + только недостающая страница
+    assert cache.pages == [0, 1]
+
+
+def test_iter_pages_refetches_page_of_other_size(tmp_path: Path) -> None:
+    rows = [DEFAULT_ROW, {**DEFAULT_ROW, "Лицензия": "КРР022423НП"}]
+    cache = RawCache.for_request(tmp_path, page_size=1)
+    list(
+        AslnClient(session=FakeSession(*_two_row_pages(rows))).iter_pages(page_size=1, cache=cache)
+    )
+    session = FakeSession(FakeResponse(body=_count_body(2)), FakeResponse(body=make_body(rows)))
+
+    pages = list(AslnClient(session=session).iter_pages(page_size=2, cache=cache))
+
+    assert [page.row_count for page in pages] == [2]
+    assert len(session.calls) == 2
 
 
 def test_has_error_with_http_200() -> None:
@@ -223,4 +426,3 @@ def test_fetch_dashboard_requires_result() -> None:
 
     with pytest.raises(ApiError, match="нет result"):
         AslnClient(session=session).fetch_dashboard()
-

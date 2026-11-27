@@ -6,15 +6,17 @@ import json
 from pathlib import Path
 from typing import Any, ClassVar
 
+import pandas as pd
 import pytest
 from click.testing import CliRunner
 
 import geolfond.cli as cli_module
 from geolfond import __version__
 from geolfond.api import parse_table
+from geolfond.cache import RawCache
 from geolfond.errors import ApiError
-from geolfond.query import COLUMNS, DASHBOARD_GUID, Filters
-from helpers import DEFAULT_ROW, make_body
+from geolfond.query import COLUMNS, DASHBOARD_GUID, LICENSE_SORT_COLUMN, Filters
+from helpers import DEFAULT_ROW, make_body, make_extended_body
 
 DATA_DIR = Path(__file__).parent / "data"
 
@@ -37,6 +39,10 @@ class StubClient:
     dashboard: ClassVar[dict[str, Any] | None] = None
     dashboard_guid: ClassVar[str | None] = None
     kwargs: ClassVar[dict[str, Any]] = {}
+    page_size: ClassVar[int | None] = None
+    cache: ClassVar[Any] = None
+    refresh: ClassVar[bool | None] = None
+    offline: ClassVar[bool | None] = None
 
     def __init__(self, **kwargs: Any) -> None:
         StubClient.kwargs = kwargs
@@ -70,12 +76,43 @@ class StubClient:
         self._check_error()
         return parse_table(StubClient.body)
 
-    def fetch_all(self, filters: Filters | None = None, *, extended: bool = False):
+    def fetch_all(
+        self,
+        filters: Filters | None = None,
+        *,
+        extended: bool = False,
+        cache: Any = None,
+        refresh: bool = False,
+        offline: bool = False,
+    ):
         StubClient.calls.append("fetch_all")
         StubClient.filters = filters
         StubClient.extended = extended
+        StubClient.cache = cache
+        StubClient.refresh = refresh
+        StubClient.offline = offline
         self._check_error()
         return parse_table(StubClient.body)
+
+    def iter_pages(
+        self,
+        filters: Filters | None = None,
+        *,
+        extended: bool = False,
+        page_size: int = 25_000,
+        cache: Any = None,
+        refresh: bool = False,
+        offline: bool = False,
+    ):
+        StubClient.calls.append("iter_pages")
+        StubClient.filters = filters
+        StubClient.extended = extended
+        StubClient.page_size = page_size
+        StubClient.cache = cache
+        StubClient.refresh = refresh
+        StubClient.offline = offline
+        self._check_error()
+        yield parse_table(StubClient.body)
 
     def fetch_dashboard(self, dashboard_guid: str = "") -> dict[str, Any]:
         StubClient.calls.append("fetch_dashboard")
@@ -99,6 +136,10 @@ def stub(monkeypatch: pytest.MonkeyPatch) -> type[StubClient]:
     StubClient.extended = None
     StubClient.dashboard_guid = None
     StubClient.kwargs = {}
+    StubClient.page_size = None
+    StubClient.cache = None
+    StubClient.refresh = None
+    StubClient.offline = None
     StubClient.body = make_body([DEFAULT_ROW])
     StubClient.dashboard = dashboard_result()
     monkeypatch.setattr(cli_module, "AslnClient", StubClient)
@@ -224,6 +265,270 @@ def test_download_rejects_unknown_filter(tmp_path: Path, stub: type[StubClient])
 
     assert result.exit_code == 2
     assert "Нет такого" in result.output
+
+
+def test_history_writes_workbook(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.body = make_extended_body()
+    out = tmp_path / "out"
+
+    result = _invoke(
+        "history",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(out),
+        "--page-size",
+        "100",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Готово: 1 лицензий, 1 цепочек" in result.output
+    assert stub.calls == ["iter_pages"]
+    assert stub.filters is not None
+    assert stub.filters.authority_level == ()
+    assert stub.filters.status == ()
+    assert stub.extended is True
+    assert stub.page_size == 100
+
+    files = list(out.glob("asln_history_*.xlsx"))
+    assert len(files) == 1
+    book = pd.read_excel(files[0], sheet_name=None)
+    assert list(book) == ["Лицензии", "Цепочки", "Сводка"]
+    assert len(book["Лицензии"]) == 1
+
+
+def test_history_limit_uses_single_page(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.body = make_extended_body()
+
+    result = _invoke(
+        "history",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(tmp_path / "out"),
+        "--limit",
+        "1",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert stub.calls == ["fetch"]
+    assert stub.filters is not None
+    assert stub.filters.status == ()
+
+
+def test_history_requires_extended_columns(tmp_path: Path, stub: type[StubClient]) -> None:
+    result = _invoke(
+        "history",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(tmp_path / "out"),
+        "--limit",
+        "1",
+    )
+
+    assert result.exit_code == 1
+    assert "дополнительные колонки" in result.output
+
+
+def test_history_builds_cache_for_full_selection(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.body = make_extended_body()
+    cache_dir = tmp_path / "cache"
+
+    result = _invoke(
+        "history",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(tmp_path / "out"),
+        "--cache-dir",
+        str(cache_dir),
+        "--page-size",
+        "100",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert stub.cache is not None
+    assert stub.cache.path == cache_dir / stub.cache.key
+    assert stub.cache.key.startswith("asln-all-extended-")
+    assert stub.cache.request == {
+        "filters": {},
+        "extended": True,
+        "sort_column": LICENSE_SORT_COLUMN,
+        "page_size": 100,
+    }
+    assert stub.refresh is False
+    assert stub.offline is False
+
+
+def test_history_offline_and_refresh_flags(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.body = make_extended_body()
+
+    result = _invoke(
+        "history",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(tmp_path / "out"),
+        "--cache-dir",
+        str(tmp_path / "cache"),
+        "--offline",
+        "--refresh",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert stub.offline is True
+    assert stub.refresh is True
+
+
+def test_history_no_cache_flag(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.body = make_extended_body()
+
+    result = _invoke(
+        "history",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(tmp_path / "out"),
+        "--no-cache",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert stub.cache is None
+
+
+def test_history_offline_rejects_limit(tmp_path: Path, stub: type[StubClient]) -> None:
+    result = _invoke(
+        "history",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--offline",
+        "--limit",
+        "5",
+    )
+
+    assert result.exit_code == 2
+    assert "--offline" in result.output
+    assert stub.calls == []
+
+
+def test_download_builds_cache_for_full_selection(tmp_path: Path, stub: type[StubClient]) -> None:
+    result = _invoke(
+        "download",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(tmp_path / "out"),
+        "--format",
+        "csv",
+        "--cache-dir",
+        str(tmp_path / "cache"),
+    )
+
+    assert result.exit_code == 0, result.output
+    assert stub.cache is not None
+    assert stub.cache.path.parent == tmp_path / "cache"
+    assert stub.cache.key.startswith("asln-filtered-extended-")
+
+
+def test_download_limit_skips_cache(tmp_path: Path, stub: type[StubClient]) -> None:
+    result = _invoke(
+        "download",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(tmp_path / "out"),
+        "--format",
+        "csv",
+        "--limit",
+        "1",
+        "--cache-dir",
+        str(tmp_path / "cache"),
+    )
+
+    assert result.exit_code == 0, result.output
+    assert stub.cache is None
+
+
+def _make_cache(root: Path) -> RawCache:
+    """Набор кеша так, как его оставила бы выгрузка истории."""
+    cache = RawCache.for_request(
+        root,
+        filters=Filters(authority_level=(), status=()),
+        extended=True,
+        sort_column=LICENSE_SORT_COLUMN,
+        page_size=100,
+    )
+    cache.set_total(2)
+    cache.put(0, parse_table(make_body([DEFAULT_ROW])))
+    return cache
+
+
+def test_cache_command_lists_sets(tmp_path: Path) -> None:
+    root = tmp_path / "cache"
+    cache = _make_cache(root)
+
+    result = _invoke("cache", "--config", str(tmp_path / "absent.toml"), "--dir", str(root))
+
+    assert result.exit_code == 0, result.output
+    assert cache.key in result.output
+    assert "без фильтров (extended)" in result.output
+    assert "строк: 1 из 2" in result.output
+
+
+def test_cache_command_clears_one_set(tmp_path: Path) -> None:
+    root = tmp_path / "cache"
+    cache = _make_cache(root)
+
+    result = _invoke(
+        "cache",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--dir",
+        str(root),
+        "--clear",
+        "--name",
+        cache.key,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Удалено наборов: 1" in result.output
+    assert not cache.path.exists()
+    assert "Кеш пуст" in result.output
+
+
+def test_cache_command_reports_unknown_set(tmp_path: Path) -> None:
+    root = tmp_path / "cache"
+    _make_cache(root)
+
+    result = _invoke(
+        "cache",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--dir",
+        str(root),
+        "--clear",
+        "--name",
+        "нет-такого",
+    )
+
+    assert result.exit_code == 1
+    assert "нет набора" in result.output
+
+
+def test_cache_command_name_requires_clear(tmp_path: Path) -> None:
+    result = _invoke("cache", "--config", str(tmp_path / "absent.toml"), "--name", "что-то")
+
+    assert result.exit_code == 2
+    assert "--clear" in result.output
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [(0, "0 Б"), (512, "512 Б"), (1024, "1,0 КБ"), (86_679, "84,6 КБ"), (5 * 1024**3, "5,0 ГБ")],
+)
+def test_human_size(size: int, expected: str) -> None:
+    assert cli_module._human_size(size) == expected
 
 
 def test_debug_prints_rows_and_saves_raw(tmp_path: Path, stub: type[StubClient]) -> None:
