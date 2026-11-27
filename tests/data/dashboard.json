@@ -1,0 +1,143 @@
+{
+  "hasError": false,
+  "result": {
+    "name": "АСЛН_Действующие лицензии",
+    "lastModified": "2025-03-26T17:14:22.117+03:00",
+    "guid": "80c8b717806e4546a6c5414d04751efc",
+    "sheets": [
+      {
+        "guid": "7226d892ec1f4c2ab6b1b9c5d52ac009",
+        "name": "Действующие лицензии по данным ФГИС \"АСЛН\"",
+        "widgets": [
+          {
+            "guid": "e804987bdc12451ba45d23f3edd8808c",
+            "type": "DataGrid",
+            "position": {
+              "x": 997,
+              "y": 652
+            },
+            "dataSettings": {
+              "rawOlapSettings": {
+                "measureGroup": {
+                  "id": "R_asln_count_VO_VIS_LC_CAT",
+                  "columns": [
+                    {
+                      "guid": "2c585333c43e47d3aa816a736070d975",
+                      "dimensionId": {
+                        "value": "Litsenziya_ASLN_s_ID"
+                      },
+                      "attributeId": "date_reg_start",
+                      "type": "RawOlapDimensionAttributeColumn"
+                    },
+                    {
+                      "guid": "8b831b9685a948cc9c1872b2690be593",
+                      "dimensionId": {
+                        "value": "Litsenziya_ASLN_s_ID"
+                      },
+                      "attributeId": "terr_authority",
+                      "type": "RawOlapDimensionAttributeColumn"
+                    },
+                    {
+                      "guid": "edadb0a846e6482a821279113842c43b",
+                      "dimensionId": {
+                        "value": "Litsenziya_ASLN_s_ID"
+                      },
+                      "attributeId": "lc_number_full",
+                      "type": "RawOlapDimensionAttributeColumn"
+                    },
+                    {
+                      "guid": "9d8dee09a1ec4c9299f980432fe685a8",
+                      "dimensionId": {
+                        "value": "Litsenziya_ASLN_s_ID"
+                      },
+                      "attributeId": "lic_link",
+                      "type": "RawOlapDimensionAttributeColumn"
+                    },
+                    {
+                      "guid": "8fa0ed50e0b84cfc8d2f99ce6691021d",
+                      "dimensionId": {
+                        "value": "Litsenziya_ASLN_s_ID"
+                      },
+                      "attributeId": "lc_time_status",
+                      "type": "RawOlapDimensionAttributeColumn"
+                    },
+                    {
+                      "guid": "dd0dbad6d986429596ca5241b12ba728",
+                      "dimensionId": {
+                        "value": "Litsenziya_ASLN_s_ID"
+                      },
+                      "attributeId": "lic_lc_cat_type_abr",
+                      "type": "RawOlapDimensionAttributeColumn"
+                    },
+                    {
+                      "guid": "232c923c96b24af69d383dcb4e32d49d",
+                      "dimensionId": {
+                        "value": "Litsenziya_ASLN_s_ID"
+                      },
+                      "attributeId": "lic_lc_cat_type_abr_Podgrupp",
+                      "type": "RawOlapDimensionAttributeColumn"
+                    },
+                    {
+                      "guid": "12bb557317cf4de7ba976401998257d2",
+                      "dimensionId": {
+                        "value": "Litsenziya_ASLN_s_ID"
+                      },
+                      "attributeId": "Tip_reestra",
+                      "type": "RawOlapDimensionAttributeColumn"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "attributeId": "terr_authority",
+                      "useExcluding": false,
+                      "selectedFilterValues": [
+                        "Территориальный",
+                        "Федеральный",
+                        "Роснедра",
+                        "Территориальный орган Роснедр"
+                      ],
+                      "dimensionOrDimensionRoleId": {
+                        "value": "Litsenziya_ASLN_s_ID",
+                        "type": "DimensionId"
+                      },
+                      "guid": "b59c6308d5de4dff855197e92661790d"
+                    },
+                    {
+                      "attributeId": "lc_time_status",
+                      "useExcluding": false,
+                      "selectedFilterValues": [
+                        "Действует",
+                        "Просрочена"
+                      ],
+                      "dimensionOrDimensionRoleId": {
+                        "value": "Litsenziya_ASLN_s_ID",
+                        "type": "DimensionId"
+                      },
+                      "guid": "a9ae9ba8b24345e78c89b99f80539bde"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "guid": "c643d259a8bd4cce9d5cfce50a211abd",
+            "type": "TextWidget"
+          },
+          {
+            "guid": "ee9d98e8e9974809930014bc14a58b4d",
+            "type": "TextWidget"
+          },
+          {
+            "guid": "6625421eb52e4c16a3df1a14b1f2cc7d",
+            "type": "TextWidget"
+          },
+          {
+            "guid": "ca2c3930af294b5fab9619165ba6907f",
+            "type": "TextWidget"
+          }
+        ]
+      }
+    ]
+  }
+}

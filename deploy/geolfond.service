@@ -1,0 +1,33 @@
+[Unit]
+Description=geolfond: выгрузка реестра лицензий АСЛН (Роснедра)
+Documentation=file:///opt/geolfond/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=geolfond
+Group=geolfond
+WorkingDirectory=/opt/geolfond
+
+# Конфиг: /etc/geolfond/config.toml, каталог выгрузок — /var/lib/geolfond.
+# Маскировка под браузер включена в конфиге: impersonate = "chrome".
+ExecStart=/opt/geolfond/.venv/bin/geolfond download --config /etc/geolfond/config.toml
+
+# Каталог данных (создаётся systemd) — сюда же смотрит output_dir из конфига.
+StateDirectory=geolfond
+StateDirectoryMode=0750
+
+# Выгрузка — фоновая задача: не мешает остальным процессам.
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+
+# Ограничения: писать можно только в StateDirectory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true

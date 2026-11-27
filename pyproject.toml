@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "geolfond"
+version = "2.0.0"
+description = "Выгрузка реестра лицензий на пользование недрами (АСЛН) с публичного API Роснедр"
+readme = "README.md"
+requires-python = ">=3.14"
+keywords = ["недра", "лицензии", "роснедра", "asln", "etl"]
+dependencies = [
+    "click>=8.2",
+    "curl-cffi>=0.13",
+    "openpyxl>=3.1",
+    "pandas>=3.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "ruff>=0.14",
+]
+
+[project.scripts]
+geolfond = "geolfond.cli:cli"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/geolfond"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -m 'not network'"
+markers = [
+    "network: обращается к живому API bi.rfgf.ru (запуск: uv run pytest -m network)",
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+src = ["src", "tests"]
+# cols.py — рабочий словарь соответствия колонок (не часть пакета).
+extend-exclude = ["cols.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "PT", "RUF"]
+# RUF001-003: проект и его данные на кириллице, «неоднозначные» символы здесь норма.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]

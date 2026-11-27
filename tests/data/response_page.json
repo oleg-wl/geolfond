@@ -1,0 +1,210 @@
+{
+  "result": {
+    "data": {
+      "cols": [
+        [
+          "Дата регистрации лицензии"
+        ],
+        [
+          "Уровень полномочий"
+        ],
+        [
+          "Лицензия"
+        ],
+        [
+          "Ссылка в АСЛН"
+        ],
+        [
+          "Статус лицензии"
+        ],
+        [
+          "Разделы реестра лицензий"
+        ],
+        [
+          "Подгруппа полезных ископаемых"
+        ],
+        [
+          "Тип реестра"
+        ]
+      ],
+      "rows": [
+        [
+          "0"
+        ],
+        [
+          "1"
+        ],
+        [
+          "2"
+        ],
+        [
+          "3"
+        ],
+        [
+          "4"
+        ]
+      ],
+      "values": [
+        [
+          "2012-03-23",
+          "2012-08-06",
+          "2009-06-02",
+          "2009-12-03",
+          "2012-01-16"
+        ],
+        [
+          "Территориальный орган Роснедр",
+          "Территориальный орган Роснедр",
+          "Территориальный орган Роснедр",
+          "Территориальный орган Роснедр",
+          "Территориальный орган Роснедр"
+        ],
+        [
+          "ТОМ01700ПД",
+          "СВЕ03236ПГ",
+          "ВЛК00431ПЭ",
+          "ВЛК00443ПЭ",
+          "КРР02312ПД"
+        ],
+        [
+          "https://asln.rfgf.ru/?asln&auth=aesia&elid=9&id_lc=159700&code_lc_cat_type=3",
+          "https://asln.rfgf.ru/?asln&auth=aesia&elid=9&id_lc=159369&code_lc_cat_type=3",
+          "https://asln.rfgf.ru/?asln&auth=aesia&elid=9&id_lc=159705&code_lc_cat_type=3",
+          "https://asln.rfgf.ru/?asln&auth=aesia&elid=9&id_lc=159706&code_lc_cat_type=3",
+          "https://asln.rfgf.ru/?asln&auth=aesia&elid=9&id_lc=159687&code_lc_cat_type=3"
+        ],
+        [
+          "Действует",
+          "Действует",
+          "Действует",
+          "Действует",
+          "Действует"
+        ],
+        [
+          "Прочие",
+          "Прочие",
+          "Прочие",
+          "Прочие",
+          "Прочие"
+        ],
+        [
+          "Прочие",
+          "Прочие",
+          "Прочие",
+          "Прочие",
+          "Прочие"
+        ],
+        [
+          "БД",
+          "БД",
+          "БД",
+          "БД",
+          "БД"
+        ]
+      ],
+      "colsMeta": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "colsInfo": [
+        {
+          "id": "\"R_asln_count_VO_VIS_LC_CAT\",\"Litsenziya_ASLN_s_ID\",\"date_reg_start\"",
+          "idParts": [
+            "R_asln_count_VO_VIS_LC_CAT",
+            "Litsenziya_ASLN_s_ID",
+            "date_reg_start"
+          ]
+        },
+        {
+          "id": "\"R_asln_count_VO_VIS_LC_CAT\",\"Litsenziya_ASLN_s_ID\",\"terr_authority\"",
+          "idParts": [
+            "R_asln_count_VO_VIS_LC_CAT",
+            "Litsenziya_ASLN_s_ID",
+            "terr_authority"
+          ]
+        },
+        {
+          "id": "\"R_asln_count_VO_VIS_LC_CAT\",\"Litsenziya_ASLN_s_ID\",\"lc_number_full\"",
+          "idParts": [
+            "R_asln_count_VO_VIS_LC_CAT",
+            "Litsenziya_ASLN_s_ID",
+            "lc_number_full"
+          ]
+        },
+        {
+          "id": "\"R_asln_count_VO_VIS_LC_CAT\",\"Litsenziya_ASLN_s_ID\",\"lic_link\"",
+          "idParts": [
+            "R_asln_count_VO_VIS_LC_CAT",
+            "Litsenziya_ASLN_s_ID",
+            "lic_link"
+          ]
+        },
+        {
+          "id": "\"R_asln_count_VO_VIS_LC_CAT\",\"Litsenziya_ASLN_s_ID\",\"lc_time_status\"",
+          "idParts": [
+            "R_asln_count_VO_VIS_LC_CAT",
+            "Litsenziya_ASLN_s_ID",
+            "lc_time_status"
+          ]
+        },
+        {
+          "id": "\"R_asln_count_VO_VIS_LC_CAT\",\"Litsenziya_ASLN_s_ID\",\"lic_lc_cat_type_abr\"",
+          "idParts": [
+            "R_asln_count_VO_VIS_LC_CAT",
+            "Litsenziya_ASLN_s_ID",
+            "lic_lc_cat_type_abr"
+          ]
+        },
+        {
+          "id": "\"R_asln_count_VO_VIS_LC_CAT\",\"Litsenziya_ASLN_s_ID\",\"lic_lc_cat_type_abr_Podgrupp\"",
+          "idParts": [
+            "R_asln_count_VO_VIS_LC_CAT",
+            "Litsenziya_ASLN_s_ID",
+            "lic_lc_cat_type_abr_Podgrupp"
+          ]
+        },
+        {
+          "id": "\"R_asln_count_VO_VIS_LC_CAT\",\"Litsenziya_ASLN_s_ID\",\"Tip_reestra\"",
+          "idParts": [
+            "R_asln_count_VO_VIS_LC_CAT",
+            "Litsenziya_ASLN_s_ID",
+            "Tip_reestra"
+          ]
+        }
+      ],
+      "totals": [
+        {
+          "columnPath": [],
+          "rowPath": [],
+          "totals": []
+        }
+      ],
+      "colsDataType": [
+        "date",
+        "string",
+        "string",
+        "string",
+        "string",
+        "string",
+        "string",
+        "string"
+      ],
+      "colHeaders": [],
+      "rowHeaders": []
+    },
+    "recordCount": 24824,
+    "calculationResult": []
+  },
+  "hasError": false,
+  "errorMessage": null,
+  "stackTrace": null,
+  "underlyingExceptionMessage": null,
+  "underlyingError": null,
+  "errorType": null
+}

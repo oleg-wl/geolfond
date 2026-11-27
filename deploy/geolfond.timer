@@ -1,0 +1,15 @@
+[Unit]
+Description=Ежедневное обновление выгрузки АСЛН (geolfond)
+
+[Timer]
+# Каждый день в 04:20 по местному времени сервера.
+OnCalendar=*-*-* 04:20:00
+# Разброс запуска, чтобы не бить по API Роснедр одновременно с другими.
+RandomizedDelaySec=45min
+AccuracySec=1min
+# Догнать пропущенный запуск после выключения/сна сервера.
+Persistent=true
+Unit=geolfond.service
+
+[Install]
+WantedBy=timers.target

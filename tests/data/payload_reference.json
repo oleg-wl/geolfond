@@ -1,0 +1,149 @@
+{
+  "QueryType": "GetRawOlapData+Query",
+  "RawOlapSettings": {
+    "databaseId": "Main",
+    "measureGroup": {
+      "columns": [
+        {
+          "type": "RawOlapDimensionAttributeColumnDto",
+          "kind": "RawOlapDimensionAttributeColumnDto",
+          "guid": "2c585333c43e47d3aa816a736070d975",
+          "dimensionId": {
+            "type": "DimensionIdDto",
+            "kind": "DimensionIdDto",
+            "value": "Litsenziya_ASLN_s_ID"
+          },
+          "attributeId": "date_reg_start"
+        },
+        {
+          "type": "RawOlapDimensionAttributeColumnDto",
+          "kind": "RawOlapDimensionAttributeColumnDto",
+          "guid": "8b831b9685a948cc9c1872b2690be593",
+          "dimensionId": {
+            "type": "DimensionIdDto",
+            "kind": "DimensionIdDto",
+            "value": "Litsenziya_ASLN_s_ID"
+          },
+          "attributeId": "terr_authority"
+        },
+        {
+          "type": "RawOlapDimensionAttributeColumnDto",
+          "kind": "RawOlapDimensionAttributeColumnDto",
+          "guid": "edadb0a846e6482a821279113842c43b",
+          "dimensionId": {
+            "type": "DimensionIdDto",
+            "kind": "DimensionIdDto",
+            "value": "Litsenziya_ASLN_s_ID"
+          },
+          "attributeId": "lc_number_full"
+        },
+        {
+          "type": "RawOlapDimensionAttributeColumnDto",
+          "kind": "RawOlapDimensionAttributeColumnDto",
+          "guid": "9d8dee09a1ec4c9299f980432fe685a8",
+          "dimensionId": {
+            "type": "DimensionIdDto",
+            "kind": "DimensionIdDto",
+            "value": "Litsenziya_ASLN_s_ID"
+          },
+          "attributeId": "lic_link"
+        },
+        {
+          "type": "RawOlapDimensionAttributeColumnDto",
+          "kind": "RawOlapDimensionAttributeColumnDto",
+          "guid": "8fa0ed50e0b84cfc8d2f99ce6691021d",
+          "dimensionId": {
+            "type": "DimensionIdDto",
+            "kind": "DimensionIdDto",
+            "value": "Litsenziya_ASLN_s_ID"
+          },
+          "attributeId": "lc_time_status"
+        },
+        {
+          "type": "RawOlapDimensionAttributeColumnDto",
+          "kind": "RawOlapDimensionAttributeColumnDto",
+          "guid": "dd0dbad6d986429596ca5241b12ba728",
+          "dimensionId": {
+            "type": "DimensionIdDto",
+            "kind": "DimensionIdDto",
+            "value": "Litsenziya_ASLN_s_ID"
+          },
+          "attributeId": "lic_lc_cat_type_abr"
+        },
+        {
+          "type": "RawOlapDimensionAttributeColumnDto",
+          "kind": "RawOlapDimensionAttributeColumnDto",
+          "guid": "232c923c96b24af69d383dcb4e32d49d",
+          "dimensionId": {
+            "type": "DimensionIdDto",
+            "kind": "DimensionIdDto",
+            "value": "Litsenziya_ASLN_s_ID"
+          },
+          "attributeId": "lic_lc_cat_type_abr_Podgrupp"
+        },
+        {
+          "type": "RawOlapDimensionAttributeColumnDto",
+          "kind": "RawOlapDimensionAttributeColumnDto",
+          "guid": "12bb557317cf4de7ba976401998257d2",
+          "dimensionId": {
+            "type": "DimensionIdDto",
+            "kind": "DimensionIdDto",
+            "value": "Litsenziya_ASLN_s_ID"
+          },
+          "attributeId": "Tip_reestra"
+        }
+      ],
+      "filters": [
+        [
+          {
+            "selectedFilterValues": [
+              "Территориальный",
+              "Федеральный",
+              "Роснедра",
+              "Территориальный орган Роснедр"
+            ],
+            "attributeId": "terr_authority",
+            "dimensionOrDimensionRoleId": {
+              "type": "DimensionIdDto",
+              "kind": "DimensionIdDto",
+              "value": "Litsenziya_ASLN_s_ID"
+            },
+            "useExcluding": false
+          },
+          {
+            "selectedFilterValues": [
+              "Действует",
+              "Просрочена"
+            ],
+            "attributeId": "lc_time_status",
+            "dimensionOrDimensionRoleId": {
+              "type": "DimensionIdDto",
+              "kind": "DimensionIdDto",
+              "value": "Litsenziya_ASLN_s_ID"
+            },
+            "useExcluding": false
+          }
+        ]
+      ],
+      "times": [],
+      "id": "R_asln_count_VO_VIS_LC_CAT"
+    },
+    "lazyLoadOptions": {
+      "columnSorts": [
+        {
+          "columnindex": 7,
+          "order": 0
+        }
+      ],
+      "offset": 0,
+      "limit": 1000
+    }
+  },
+  "CalculationQueries": [],
+  "AdditionalLogs": {
+    "widgetGuid": "e804987bdc12451ba45d23f3edd8808c",
+    "dashboardGuid": "80c8b717806e4546a6c5414d04751efc",
+    "sheetGuid": "7226d892ec1f4c2ab6b1b9c5d52ac009"
+  },
+  "WidgetGuid": "e804987bdc12451ba45d23f3edd8808c"
+}
