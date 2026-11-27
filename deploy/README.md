@@ -63,6 +63,11 @@ systemctl list-timers geolfond.timer
 # Ручной запуск вне расписания.
 sudo systemctl start geolfond.service
 
+# Полное обновление выгрузки для внешних отчётов: файл rgrf_asln_latest.xlsx
+# с постоянным именем (на него настраивается источник в Power Query / BI).
+sudo -u geolfond /opt/geolfond/.venv/bin/geolfond update \
+    --config /etc/geolfond/config.toml
+
 # Логи последнего запуска.
 journalctl -u geolfond.service -n 100 --no-pager
 journalctl -u geolfond.timer -n 20 --no-pager
@@ -74,6 +79,9 @@ sudo -u geolfond /opt/geolfond/.venv/bin/geolfond guids \
 
 ## Что стоит знать
 
+* Таймер запускает `geolfond download`. Если внешним отчётам нужен файл с
+  постоянным именем, замени в `ExecStart` команду `download` на `update` — тогда
+  каждый запуск перезаписывает `rgrf_asln_latest.xlsx` в каталоге выгрузок.
 * `Persistent=true` у таймера: если сервер был выключен в 04:20, выгрузка
   выполнится при следующей загрузке.
 * Сервис не пишет в `/etc` и не требует root: `ProtectSystem=strict` оставляет

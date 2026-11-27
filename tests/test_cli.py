@@ -412,6 +412,105 @@ def test_history_offline_rejects_limit(tmp_path: Path, stub: type[StubClient]) -
     assert stub.calls == []
 
 
+def test_update_writes_latest_workbook(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.body = make_extended_body()
+    out = tmp_path / "out"
+
+    result = _invoke(
+        "update",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(out),
+        "--page-size",
+        "100",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Готово: 1 лицензий, 1 цепочек" in result.output
+    assert stub.calls == ["iter_pages"]
+    assert stub.extended is True
+    assert stub.page_size == 100
+    # update — это обновление: страницы кеша перечитываются с сервера.
+    assert stub.refresh is True
+    assert stub.offline is False
+
+    files = list(out.glob("*.xlsx"))
+    assert [path.name for path in files] == ["rgrf_asln_latest.xlsx"]
+    book = pd.read_excel(files[0], sheet_name=None)
+    assert list(book) == ["Лицензии", "Цепочки", "Сводка"]
+    assert len(book["Лицензии"]) == 1
+
+
+def test_update_replaces_previous_workbook(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.body = make_extended_body()
+    out = tmp_path / "out"
+    out.mkdir()
+    target = out / "rgrf_asln_latest.xlsx"
+    target.write_text("прошлая версия", encoding="utf-8")
+
+    result = _invoke("update", "--config", str(tmp_path / "absent.toml"), "--out", str(out))
+
+    assert result.exit_code == 0, result.output
+    assert pd.read_excel(target, sheet_name="Лицензии").shape[0] == 1
+    # Книга подменяется атомарно: временный файл не остаётся на диске.
+    assert list(out.glob("*.tmp")) == []
+    assert [path.name for path in out.iterdir()] == ["rgrf_asln_latest.xlsx"]
+
+
+def test_update_offline_builds_from_cache(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.body = make_extended_body()
+
+    result = _invoke(
+        "update",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--out",
+        str(tmp_path / "out"),
+        "--cache-dir",
+        str(tmp_path / "cache"),
+        "--offline",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert stub.offline is True
+    assert stub.refresh is False
+
+
+def test_update_offline_rejects_limit(tmp_path: Path, stub: type[StubClient]) -> None:
+    result = _invoke(
+        "update",
+        "--config",
+        str(tmp_path / "absent.toml"),
+        "--offline",
+        "--limit",
+        "5",
+    )
+
+    assert result.exit_code == 2
+    assert "--offline" in result.output
+    assert stub.calls == []
+
+
+def test_update_has_short_alias(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.body = make_extended_body()
+    out = tmp_path / "out"
+
+    result = _invoke("up", "--config", str(tmp_path / "absent.toml"), "--out", str(out))
+
+    assert result.exit_code == 0, result.output
+    assert (out / "rgrf_asln_latest.xlsx").is_file()
+
+
+def test_update_reports_api_error(tmp_path: Path, stub: type[StubClient]) -> None:
+    stub.error = ApiError("API недоступен")
+
+    result = _invoke("update", "--config", str(tmp_path / "absent.toml"), "--out", str(tmp_path))
+
+    assert result.exit_code == 1
+    assert "API недоступен" in result.output
+
+
 def test_download_builds_cache_for_full_selection(tmp_path: Path, stub: type[StubClient]) -> None:
     result = _invoke(
         "download",

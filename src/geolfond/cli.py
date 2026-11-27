@@ -29,7 +29,13 @@ from .query import (
     Filters,
     build_payload,
 )
-from .save import DEFAULT_HISTORY_NAME, SUPPORTED_FORMATS, save, save_workbook
+from .save import (
+    DEFAULT_HISTORY_NAME,
+    LATEST_WORKBOOK_NAME,
+    SUPPORTED_FORMATS,
+    save,
+    save_workbook,
+)
 from .structure import check_dashboard, parse_dashboard
 from .transform import transform, validate
 
@@ -338,6 +344,66 @@ def download(
         click.echo(f"  кеш сырых данных: {cache.path}")
 
 
+def _build_history_book(
+    settings: Settings,
+    *,
+    impersonate: str | None,
+    cache_dir: Path | None,
+    page_size: int,
+    limit: int | None,
+    refresh: bool,
+    offline: bool,
+    no_cache: bool,
+    out_dir: Path | None,
+    name: str,
+    dated: bool,
+) -> tuple[Path, int, int, RawCache | None]:
+    """Скачать реестр (или взять страницы из кеша) и записать книгу истории.
+
+    Возвращает путь книги, число лицензий, число цепочек и набор кеша.
+    """
+    filters = Filters(authority_level=(), status=())
+    cache: RawCache | None = None
+    if limit is None and not no_cache:
+        cache = _make_cache(
+            settings,
+            cache_dir,
+            filters=filters,
+            extended=True,
+            sort_column=LICENSE_SORT_COLUMN,
+            page_size=page_size,
+        )
+    with _make_client(settings, impersonate) as client:
+        if limit is not None:
+            tables = [client.fetch(limit=limit, filters=filters, extended=True)]
+        else:
+            tables = client.iter_pages(
+                filters,
+                extended=True,
+                page_size=page_size,
+                cache=cache,
+                refresh=refresh,
+                offline=offline,
+            )
+        licenses, chains = build_history(transform(table) for table in tables)
+    summary = summarize(licenses, chains)
+    path = save_workbook(
+        (("Лицензии", licenses), ("Цепочки", chains), ("Сводка", summary)),
+        out_dir=out_dir or settings.output_dir,
+        name=name,
+        dated=dated,
+    )
+    return path, len(licenses), len(chains), cache
+
+
+def _report_book(path: Path, licenses: int, chains: int, cache: RawCache | None) -> None:
+    """Итог сборки книги: строки, путь к файлу и каталог кеша."""
+    click.echo(f"Готово: {licenses} лицензий, {chains} цепочек")
+    click.echo(f"  {path}")
+    if cache is not None and cache.path.is_dir():
+        click.echo(f"  кеш сырых данных: {cache.path}")
+
+
 @cli.command()
 @click.option(
     "--limit",
@@ -382,45 +448,98 @@ def history(
     """
     if offline and (limit is not None or no_cache):
         raise click.UsageError("--offline несовместим с --limit и --no-cache")
-    filters = Filters(authority_level=(), status=())
-    cache: RawCache | None = None
     try:
         settings = load_settings(config_path)
-        if limit is None and not no_cache:
-            cache = _make_cache(
-                settings,
-                cache_dir,
-                filters=filters,
-                extended=True,
-                sort_column=LICENSE_SORT_COLUMN,
-                page_size=page_size,
-            )
-        with _make_client(settings, impersonate) as client:
-            if limit is not None:
-                tables = [client.fetch(limit=limit, filters=filters, extended=True)]
-            else:
-                tables = client.iter_pages(
-                    filters,
-                    extended=True,
-                    page_size=page_size,
-                    cache=cache,
-                    refresh=refresh,
-                    offline=offline,
-                )
-            licenses, chains = build_history(transform(table) for table in tables)
-        summary = summarize(licenses, chains)
-        path = save_workbook(
-            (("Лицензии", licenses), ("Цепочки", chains), ("Сводка", summary)),
-            out_dir=out_dir or settings.output_dir,
+        path, licenses, chains, cache = _build_history_book(
+            settings,
+            impersonate=impersonate,
+            cache_dir=cache_dir,
+            page_size=page_size,
+            limit=limit,
+            refresh=refresh,
+            offline=offline,
+            no_cache=no_cache,
+            out_dir=out_dir,
             name=DEFAULT_HISTORY_NAME,
+            dated=True,
         )
     except GeolfondError as exc:
         raise click.ClickException(str(exc)) from exc
 
-    click.echo(f"Готово: {len(licenses)} лицензий, {len(chains)} цепочек")
-    click.echo(f"  {path}")
-    if cache is not None and cache.path.is_dir():
-        click.echo(f"  кеш сырых данных: {cache.path}")
+    _report_book(path, licenses, chains, cache)
+
+
+@cli.command()
+@click.option(
+    "--limit",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Скачать только N строк (проверка без полной выгрузки).",
+)
+@click.option(
+    "--page-size",
+    type=click.IntRange(min=100),
+    default=DEFAULT_PAGE_SIZE,
+    show_default=True,
+    help="Сколько строк запрашивать за раз при полной выгрузке.",
+)
+@_config_option
+@_out_option
+@_impersonate_option
+@_cache_options
+def update(
+    config_path: Path,
+    out_dir: Path | None,
+    impersonate: str | None,
+    cache_dir: Path | None,
+    no_cache: bool,
+    refresh: bool,
+    offline: bool,
+    limit: int | None,
+    page_size: int,
+) -> None:
+    """Обновить полную выгрузку: rgrf_asln_latest.xlsx под постоянным именем.
+
+    Скачивает весь реестр (288 151 строка, без фильтров дашборда), строит книгу
+    «Лицензии» / «Цепочки» / «Сводка» и записывает её в rgrf_asln_latest.xlsx.
+    Имя и путь не меняются от запуска к запуску, поэтому на файл можно настроить
+    внешний источник — Power Query, Power BI или чтение из Python, — и он будет
+    видеть свежие данные после каждой команды geolfond update (псевдоним:
+    geolfond up).
+
+    Страницы кеша перечитываются с сервера (кеш нужен, чтобы докачать
+    прерванную выгрузку). Книга подменяется атомарно: пока новая версия не
+    дописана, на месте остаётся прежняя, так что читатель не увидит обрывок.
+
+    --offline собирает книгу из кеша, не обращаясь к API.
+    """
+    if offline and (limit is not None or no_cache):
+        raise click.UsageError("--offline несовместим с --limit и --no-cache")
+    try:
+        settings = load_settings(config_path)
+        path, licenses, chains, cache = _build_history_book(
+            settings,
+            impersonate=impersonate,
+            cache_dir=cache_dir,
+            page_size=page_size,
+            limit=limit,
+            # update — это обновление: кеш перечитывается, если не запрошена
+            # сборка из кеша (--offline).
+            refresh=refresh or not offline,
+            offline=offline,
+            no_cache=no_cache,
+            out_dir=out_dir,
+            name=LATEST_WORKBOOK_NAME,
+            dated=False,
+        )
+    except GeolfondError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    _report_book(path, licenses, chains, cache)
+
+
+#: Короткий псевдоним: ``geolfond up`` — то же, что ``geolfond update``.
+cli.add_command(update, name="up")
 
 
 @cli.command()
@@ -618,7 +737,7 @@ def info() -> None:
     click.echo(
         f"Колонок в выгрузке: {len(COLUMNS)} базовых + {len(EXTENDED_COLUMNS)} дополнительных"
     )
-    click.echo("Команды: init, download, history, cache, debug, guids, info")
+    click.echo("Команды: init, download, history, update (up), cache, debug, guids, info")
     click.echo("Маскировка под браузер: curl_cffi (настройка impersonate).")
 
 

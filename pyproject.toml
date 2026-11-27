@@ -24,6 +24,8 @@ dev = [
 
 [project.scripts]
 geolfond = "geolfond.cli:cli"
+# Короткий псевдоним для полного обновления выгрузки: gf update (он же gf up).
+gf = "geolfond.cli:cli"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/geolfond"]

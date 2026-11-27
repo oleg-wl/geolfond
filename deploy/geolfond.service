@@ -13,6 +13,9 @@ WorkingDirectory=/opt/geolfond
 # Конфиг: /etc/geolfond/config.toml, каталог выгрузок — /var/lib/geolfond.
 # Маскировка под браузер включена в конфиге: impersonate = "chrome".
 ExecStart=/opt/geolfond/.venv/bin/geolfond download --config /etc/geolfond/config.toml
+# Если внешним отчётам нужен файл с постоянным именем (rgrf_asln_latest.xlsx),
+# замените download на update — см. deploy/README.md.
+# ExecStart=/opt/geolfond/.venv/bin/geolfond update --config /etc/geolfond/config.toml
 
 # Каталог данных (создаётся systemd) — сюда же смотрит output_dir из конфига.
 StateDirectory=geolfond

@@ -115,6 +115,16 @@ uv run geolfond history --limit 500
 # повторная сборка истории из кеша — без обращений к API
 uv run geolfond history --offline
 
+# полное обновление выгрузки: то же содержимое, но файл с постоянным именем
+# data/rgrf_asln_latest.xlsx — на него настраивается источник в Power Query / BI
+uv run geolfond update
+
+# тот же update короткой командой
+uv run geolfond up
+
+# и совсем коротко, если пакет установлен (uv tool install . / pip install .)
+gf up
+
 # что лежит в кеше; очистка одного набора (--name из списка) или всего кеша
 uv run geolfond cache
 uv run geolfond cache --clear --name asln-all-extended-1f3a2b4c5d
@@ -136,24 +146,46 @@ uv run geolfond info
 ```
 
 Если утилита установлена (`uv tool install .` или `pip install .`), вместо
-`uv run geolfond` можно писать просто `geolfond`.
+`uv run geolfond` можно писать просто `geolfond`, а вместо `geolfond update` —
+`gf up` (короткий псевдоним пакета).
+
+### Обновление выгрузки для внешних отчётов
+
+`geolfond update` — это полная выгрузка истории лицензирования, которая всегда
+пишется в один и тот же файл `output_dir/rgrf_asln_latest.xlsx` (листы
+`Лицензии`, `Цепочки`, `Сводка`):
+
+```bash
+geolfond update                      # полное обновление: страницы перечитываются с сервера
+geolfond up                          # то же самое, короче
+gf up                                # то же, если пакет установлен
+geolfond update --offline            # пересобрать книгу из кеша, без запросов к API
+geolfond update --out D:\reports     # положить файл в другой каталог
+```
+
+Имя и путь файла не меняются от запуска к запуску, поэтому внешний отчёт
+(Power Query в Excel, Power BI, скрипт на pandas) подключается к нему один раз и
+после каждого обновления видит свежие данные. Книга подменяется атомарно: пока
+новая версия не дописана, на месте остаётся прежняя, так что читатель никогда
+не получит обрывок файла. Если файл открыт в Excel, замена не удастся — команда
+завершится ошибкой с подсказкой, а прежняя версия останется целой.
 
 Основные опции:
 
 | Опция | Команды | Назначение |
 | --- | --- | --- |
-| `--config PATH` | `download`, `history`, `cache`, `debug`, `guids` | путь к конфигу (по умолчанию `config.toml`) |
-| `--out DIR` | `download`, `history`, `debug`, `guids` | каталог сохранения, важнее конфига |
+| `--config PATH` | `download`, `history`, `update`, `cache`, `debug`, `guids` | путь к конфигу (по умолчанию `config.toml`) |
+| `--out DIR` | `download`, `history`, `update`, `debug`, `guids` | каталог сохранения, важнее конфига |
 | `--format {xlsx,csv,json}` | `download` | можно указать несколько раз |
 | `--columns {extended,basic}` | `download`, `debug` | набор колонок: `extended` (по умолчанию, 30 полей) или `basic` (8 полей дашборда) |
-| `--limit N` | `download`, `history`, `debug` | ограничить число строк (проверочный запуск) |
-| `--page-size N` | `history` | сколько строк запрашивать за раз (по умолчанию 25 000) |
-| `--cache-dir DIR` | `download`, `history` | каталог кеша сырых ответов (по умолчанию `cache_dir` из конфига) |
-| `--no-cache` | `download`, `history` | не читать и не писать кеш |
-| `--refresh` | `download`, `history` | перекачать страницы, игнорируя кеш |
-| `--offline` | `download`, `history` | собирать результат только из кеша, без запросов к API |
+| `--limit N` | `download`, `history`, `update`, `debug` | ограничить число строк (проверочный запуск) |
+| `--page-size N` | `history`, `update` | сколько строк запрашивать за раз (по умолчанию 25 000) |
+| `--cache-dir DIR` | `download`, `history`, `update` | каталог кеша сырых ответов (по умолчанию `cache_dir` из конфига) |
+| `--no-cache` | `download`, `history`, `update` | не читать и не писать кеш |
+| `--refresh` | `download`, `history`, `update` | перекачать страницы, игнорируя кеш (`update` делает это по умолчанию) |
+| `--offline` | `download`, `history`, `update` | собирать результат только из кеша, без запросов к API |
 | `--dir DIR`, `--clear`, `--name НАБОР` | `cache` | показать наборы кеша; удалить все или один |
-| `--impersonate ПРОФИЛЬ` | `download`, `history`, `debug`, `guids` | профиль браузера: `chrome` (по умолчанию), `firefox`, `safari`, `edge`; пустая строка — без маскировки |
+| `--impersonate ПРОФИЛЬ` | `download`, `history`, `update`, `debug`, `guids` | профиль браузера: `chrome` (по умолчанию), `firefox`, `safari`, `edge`; пустая строка — без маскировки |
 | `--dashboard GUID` | `guids` | guid дашборда, если Роснедра опубликуют новый |
 | `--check` | `guids` | код возврата 1, если guid-ы разошлись с `query.py` |
 | `--no-save` | `guids` | не сохранять JSON структуры дашборда |
@@ -314,7 +346,11 @@ journalctl -u geolfond.service -n 50      # логи последней выгр
   дополнительными колонками);
 * `asln_history_YYYYMMDD.xlsx` — история лицензирования (листы `Лицензии`,
   `Цепочки`, `Сводка`); книга пишется потоком (`openpyxl` в режиме `write_only`),
-  потому что в ней все 288 151 строка реестра.
+  потому что в ней все 288 151 строка реестра;
+* `rgrf_asln_latest.xlsx` — та же книга, но под постоянным именем (команда
+  `update`): путь не меняется от запуска к запуску, поэтому файл подходит как
+  источник для Power Query / Power BI и как «последняя версия» для скриптов.
+  Заменяется атомарно, прежняя версия остаётся на месте до конца записи.
 
 Команда `debug` дополнительно пишет `data/asln_debug_response.json` — сырой ответ API,
 а `guids` — `data/asln_dashboard.json` со структурой дашборда (листы, виджеты,
@@ -338,7 +374,7 @@ uv run ruff check .
 
 ```
 src/geolfond/
-  cli.py            команды init / download / history / cache / debug / guids / info
+  cli.py            команды init / download / history / update / cache / debug / guids / info
   config.py         чтение и создание config.toml
   query.py          описание запроса: колонки, фильтры, payload
   api.py            HTTP-клиент на curl_cffi, повторы, разбор ответа

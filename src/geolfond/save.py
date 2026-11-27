@@ -19,6 +19,9 @@ SUPPORTED_FORMATS: Final[tuple[str, ...]] = ("xlsx", "csv", "json")
 DEFAULT_NAME: Final = "asln_licenses"
 DEFAULT_HISTORY_NAME: Final = "asln_history"
 
+#: Книга с постоянным именем: к ней подключаются внешние отчёты (Power Query, BI).
+LATEST_WORKBOOK_NAME: Final = "rgrf_asln_latest"
+
 #: Лимит длины значения в одной ячейке Excel.
 EXCEL_CELL_LIMIT: Final = 32_767
 
@@ -136,6 +139,11 @@ def save_workbook(
     Используется режим ``write_only``: книга на сотни тысяч строк пишется без
     накопления всех ячеек в памяти (обычный режим openpyxl на таком объёме
     занимает гигабайты и пишет минутами).
+
+    Книга заменяется атомарно: сначала пишется во временный файл рядом, затем
+    переименовывается на место прежней. Внешний читатель (Power Query, BI,
+    скрипт) видит либо старую книгу целиком, либо новую целиком — но никогда
+    недописанную.
     """
     if not sheets:
         raise SaveError("не задан ни один лист")
@@ -147,6 +155,7 @@ def save_workbook(
 
     stem = f"{name}_{date.today():%Y%m%d}" if dated else name
     path = out_dir / f"{stem}.xlsx"
+    temp = path.with_name(f"{path.name}.tmp")
     workbook = Workbook(write_only=True)
     for title, frame in sheets:
         sheet = workbook.create_sheet(title)
@@ -154,8 +163,12 @@ def save_workbook(
         _append_frame(sheet, frame)
         log.info("Лист «%s»: %d строк", title, len(frame))
     try:
-        workbook.save(path)
+        workbook.save(temp)
+        temp.replace(path)
     except OSError as exc:
-        raise SaveError(f"не удалось сохранить {path}: {exc}") from exc
+        temp.unlink(missing_ok=True)
+        raise SaveError(
+            f"не удалось сохранить {path}: {exc} (возможно, файл открыт в Excel?)"
+        ) from exc
     log.info("Сохранено: %s (листов: %d)", path, len(sheets))
     return path

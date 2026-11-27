@@ -119,6 +119,23 @@ def test_save_workbook_truncates_long_cells(tmp_path) -> None:
     assert pd.isna(back.loc[1, "text"])
 
 
+def test_save_workbook_replaces_previous_file_atomically(tmp_path) -> None:
+    """Прежняя книга подменяется целиком, временный файл не остаётся на диске."""
+    target = tmp_path / "asln_history.xlsx"
+    target.write_text("прошлая версия", encoding="utf-8")
+
+    path = save_workbook(
+        (("Лист", pd.DataFrame({"a": [1]})),),
+        out_dir=tmp_path,
+        name="asln_history",
+        dated=False,
+    )
+
+    assert path == target
+    assert [item.name for item in tmp_path.iterdir()] == ["asln_history.xlsx"]
+    assert pd.read_excel(path).shape == (1, 1)
+
+
 def test_save_workbook_requires_sheets(tmp_path) -> None:
     with pytest.raises(SaveError, match="лист"):
         save_workbook((), out_dir=tmp_path, name="probe_history")
