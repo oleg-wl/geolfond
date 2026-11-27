@@ -1,8 +1,9 @@
-"""История лицензирования: северная точка участка и цепочки переоформлений.
+"""История лицензирования: крайние точки участка и цепочки переоформлений.
 
 Модуль повторяет обработку прежнего ``Parser/datatr/transformer.py``:
 
-* из координат участка (``coords``) берётся **самая северная точка**;
+* из координат участка (``coords``) берутся **крайние точки** — самая северная,
+  южная, западная и восточная;
 * из ``prew_full``/``forw_full`` извлекаются номера связанных лицензий и их даты —
   сервер отдаёт их HTML-ссылками вида ``<a ...>ТОМ01981ПД</a> от 19.06.2015``;
 * владелец недр очищается от ИНН/ОГРН, организационно-правовая форма сокращается;
@@ -11,7 +12,7 @@
   поэтому видно всю историю выдачи по одному участку — от первой лицензии до
   последней, включая аннулированные.
 
-Отличия от старой обработки: северная точка определяется по десятичным градусам
+Отличия от старой обработки: крайние точки определяются по десятичным градусам
 (раньше координаты сортировались как строки, поэтому «9°…» оказывалось севернее
 «45°…»), а пустые и нестандартные координаты не роняют выгрузку.
 """
@@ -21,7 +22,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable
-from typing import Final
+from typing import Final, NamedTuple
 
 import pandas as pd
 
@@ -94,6 +95,21 @@ REQUIRED_COLUMNS: Final[tuple[str, ...]] = (
     "asln_link",
 )
 
+
+class Extremes(NamedTuple):
+    """Крайние точки участка: ``(широта, долгота)`` в десятичных градусах."""
+
+    north: tuple[float, float]
+    south: tuple[float, float]
+    west: tuple[float, float]
+    east: tuple[float, float]
+
+
+#: Колонки крайних точек участка в порядке «север, юг, запад, восток».
+POINT_FIELDS: Final[tuple[str, ...]] = tuple(
+    f"{name}_{part}" for name in ("north", "south", "west", "east") for part in ("lat", "lon")
+)
+
 #: Колонки листа «Лицензии».
 LICENSE_FIELDS: Final[tuple[str, ...]] = (
     "license_number",
@@ -110,8 +126,7 @@ LICENSE_FIELDS: Final[tuple[str, ...]] = (
     "mineral_type",
     "owner",
     "inn",
-    "north_lat",
-    "north_lon",
+    *POINT_FIELDS,
     "prev_license",
     "prev_date",
     "prev_owner",
@@ -140,8 +155,7 @@ CHAIN_FIELDS: Final[tuple[str, ...]] = (
     "owner",
     "licenses",
     "owners",
-    "north_lat",
-    "north_lon",
+    *POINT_FIELDS,
 )
 
 
@@ -155,12 +169,14 @@ def to_degrees(value: str) -> float:
     return sign * (abs(degrees) + int(match["min"]) / 60 + float(match["sec"]) / 3600)
 
 
-def north_point(coords: object) -> tuple[float, float] | None:
-    """Самая северная точка участка: ``(широта, долгота)`` в десятичных градусах.
+def extreme_points(coords: object) -> Extremes | None:
+    """Крайние точки участка в десятичных градусах.
 
     Координаты приходят текстом с несколькими участками и десятками точек,
-    поэтому перебираются все пары «широта долгота» и выбирается максимальная
-    широта. ``None`` — если координат нет или формат не распознан.
+    поэтому перебираются все пары «широта долгота», и за один проход находятся
+    самая северная (максимум широты), южная (минимум широты), западная
+    (минимум долготы) и восточная (максимум долготы) точки. ``None`` — если
+    координат нет или формат не распознан.
     """
     if not isinstance(coords, str) or not coords:
         return None
@@ -175,7 +191,14 @@ def north_point(coords: object) -> tuple[float, float] | None:
         if match["ew"] in "В":  # западная долгота
             lon = -lon
         points.append((round(lat, 6), round(lon, 6)))
-    return max(points) if points else None
+    if not points:
+        return None
+    return Extremes(
+        north=max(points, key=lambda point: (point[0], point[1])),
+        south=min(points, key=lambda point: (point[0], point[1])),
+        west=min(points, key=lambda point: (point[1], point[0])),
+        east=max(points, key=lambda point: (point[1], point[0])),
+    )
 
 
 def parse_related(text: object) -> tuple[str | None, pd.Timestamp | None]:
@@ -236,7 +259,7 @@ def prepare(page: pd.DataFrame) -> pd.DataFrame:
 
     Вызывается для каждой страницы ответа: ``coords`` — самая объёмная колонка
     (в среднем ~1,7 тыс. символов на лицензию), поэтому сразу превращается
-    в координаты северной точки и дальше не хранится.
+    в координаты крайних точек участка и дальше не хранится.
     """
     missing = [name for name in REQUIRED_COLUMNS if name not in page.columns]
     if missing:
@@ -244,7 +267,14 @@ def prepare(page: pd.DataFrame) -> pd.DataFrame:
     if page.empty:
         return pd.DataFrame(columns=list(LICENSE_FIELDS))
 
-    points = page["coords"].map(north_point)
+    extremes = page["coords"].map(extreme_points)
+    point_columns = {
+        f"{side}_{part}": [
+            getattr(item, side)[index] if item is not None else None for item in extremes
+        ]
+        for side in ("north", "south", "west", "east")
+        for index, part in ((0, "lat"), (1, "lon"))
+    }
     prev = page["prew_full"].map(parse_related)
     following = page["forw_full"].map(parse_related)
     owners = page["owner_full"].map(owner_parts)
@@ -275,8 +305,7 @@ def prepare(page: pd.DataFrame) -> pd.DataFrame:
             "mineral_type": page["mineral_type"].str.strip(),
             "owner": [item[0] for item in owners],
             "inn": [item[1] for item in owners],
-            "north_lat": [item[0] if item else None for item in points],
-            "north_lon": [item[1] if item else None for item in points],
+            **point_columns,
             "prev_license": prev_numbers,
             "prev_date": prev_dates,
             "next_license": [item[0] for item in following],
@@ -380,8 +409,7 @@ def build_chains(df: pd.DataFrame) -> pd.DataFrame:
             "owner": grouped["owner"].last(),
             "licenses": grouped["license_number"].agg("; ".join),
             "owners": grouped["owner"].agg(_join_unique),
-            "north_lat": grouped["north_lat"].first(),
-            "north_lon": grouped["north_lon"].first(),
+            **{field: grouped[field].first() for field in POINT_FIELDS},
         }
     )
     return chains.reset_index(drop=True).loc[:, list(CHAIN_FIELDS)]

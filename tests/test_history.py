@@ -11,10 +11,11 @@ from geolfond.errors import DataError
 from geolfond.history import (
     CHAIN_FIELDS,
     LICENSE_FIELDS,
+    POINT_FIELDS,
     build_chains,
     build_history,
+    extreme_points,
     link_chains,
-    north_point,
     owner_parts,
     parse_related,
     prepare,
@@ -31,6 +32,12 @@ COORDS_SOUTH = (
 )
 #: Широта «9°…» лексикографически больше «45°…», но севернее всё равно 45°.
 COORDS_WITH_NINE = "9°30'0.000\"N  60°0'0.000\"Е\n45°0'0.000\"N  40°0'0.000\"Е"
+#: Треугольник: север и запад в разных точках, долгота западная с «В».
+COORDS_CROSS = (
+    "1        45°0'0.000\"N       40°0'0.000\"E\n"
+    "2        44°0'0.000\"N       41°0'0.000\"E\n"
+    "3        43°0'0.000\"N       39°0'0.000\"В\n"
+)
 
 PREV_A = '<a class="АБВ00001НЭ" href="https://asln.rfgf.ru/?asln&id_lc=1">АБВ00001НЭ</a>'
 FORW_B = '<a href="https://bi.rfgf.ru/viewer?ID=2">АБВ00002НЭ</a> от 01.02.2016'
@@ -73,23 +80,56 @@ def test_to_degrees_converts_minutes_and_seconds() -> None:
     assert to_degrees("""-45°0'0.000""") == pytest.approx(-45.0)
 
 
-def test_north_point_chooses_max_latitude() -> None:
-    assert north_point(COORDS_SOUTH) == pytest.approx((45.218546, 41.779452), abs=1e-6)
+def test_extreme_points_chooses_max_latitude() -> None:
+    extremes = extreme_points(COORDS_SOUTH)
+
+    assert extremes is not None
+    assert extremes.north == pytest.approx((45.218546, 41.779452), abs=1e-6)
+    assert extremes.south == pytest.approx((45.214379, 41.773063), abs=1e-6)
 
 
-def test_north_point_ignores_string_order() -> None:
+def test_extreme_points_ignore_string_order() -> None:
     """Старый код сортировал координаты как строки и выбирал «9°…» вместо «45°…»."""
-    assert north_point(COORDS_WITH_NINE) == pytest.approx((45.0, 40.0))
+    extremes = extreme_points(COORDS_WITH_NINE)
+
+    assert extremes is not None
+    assert extremes.north == pytest.approx((45.0, 40.0))
 
 
-def test_north_point_handles_east_and_west() -> None:
-    assert north_point("""45°0'0.000"N  41°0'0.000"E""") == pytest.approx((45.0, 41.0))
-    assert north_point("""45°0'0.000"N  41°0'0.000"В""") == pytest.approx((45.0, -41.0))
+def test_extreme_points_handle_east_and_west() -> None:
+    east = extreme_points("""45°0'0.000"N  41°0'0.000"E""")
+    west = extreme_points("""45°0'0.000"N  41°0'0.000"В""")
+
+    assert east is not None
+    assert west is not None
+    assert east.north == pytest.approx((45.0, 41.0))
+    assert west.north == pytest.approx((45.0, -41.0))
+
+
+def test_extreme_points_choose_each_side() -> None:
+    extremes = extreme_points(COORDS_CROSS)
+
+    assert extremes is not None
+    assert extremes.north == pytest.approx((45.0, 40.0))
+    assert extremes.south == pytest.approx((43.0, -39.0))
+    assert extremes.west == pytest.approx((43.0, -39.0))
+    assert extremes.east == pytest.approx((44.0, 41.0))
+
+
+def test_extreme_points_are_independent() -> None:
+    """Северная и западная точки — разные вершины: каждая ищется по своей оси."""
+    extremes = extreme_points(COORDS_WITH_NINE)
+
+    assert extremes is not None
+    assert extremes.north == pytest.approx((45.0, 40.0))
+    assert extremes.south == pytest.approx((9.5, 60.0))
+    assert extremes.west == pytest.approx((45.0, 40.0))
+    assert extremes.east == pytest.approx((9.5, 60.0))
 
 
 @pytest.mark.parametrize("value", [None, "", "нет координат", 123])
-def test_north_point_returns_none(value: object) -> None:
-    assert north_point(value) is None
+def test_extreme_points_return_none(value: object) -> None:
+    assert extreme_points(value) is None
 
 
 def test_parse_related_extracts_license_and_date() -> None:
@@ -142,7 +182,11 @@ def test_prepare_drops_heavy_coords() -> None:
     prepared = prepare(frame([{}]))
 
     assert "coords" not in prepared.columns
+    assert set(POINT_FIELDS) <= set(prepared.columns)
     assert prepared.loc[0, "north_lat"] == pytest.approx(45.218546, abs=1e-6)
+    assert prepared.loc[0, "south_lat"] == pytest.approx(45.214379, abs=1e-6)
+    assert prepared.loc[0, "west_lon"] == pytest.approx(41.773063, abs=1e-6)
+    assert prepared.loc[0, "east_lon"] == pytest.approx(41.779452, abs=1e-6)
     assert prepared.loc[0, "owner"] == "ООО РОМАШКА"
     assert prepared.loc[0, "inn"] == "1234567890"
 
@@ -200,6 +244,8 @@ def test_build_history_links_chain() -> None:
     assert chain["last_license"] == "АБВ00003НЭ"
     assert chain["owner"] == "ООО РОМАШКА"
     assert chain["north_lat"] == pytest.approx(45.218546, abs=1e-6)
+    assert chain["south_lat"] == pytest.approx(45.214379, abs=1e-6)
+    assert chain["east_lon"] == pytest.approx(41.779452, abs=1e-6)
 
 
 def test_build_history_keeps_unlinked_licenses() -> None:
