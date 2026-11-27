@@ -45,6 +45,41 @@ def test_asln_ids_extracted_from_link() -> None:
     assert df.loc[0, "month"] == "2024-03"
 
 
+@pytest.mark.parametrize(
+    ("number", "code", "name"),
+    [
+        ("КРР022422НП", "П", "Геологическое изучение"),
+        ("ХМН01234НР", "Р", "Совмещённое пользование (изучение, разведка, добыча)"),
+        ("ЧЕЛ00441ОЭ", "Э", "Разведка и добыча"),
+        ("ТОМ01981ПД", "Д", "Другие виды работ"),
+        # Незнакомая последняя буква — тоже «другие виды работ».
+        ("АБВ00001НЮ", "Д", "Другие виды работ"),
+        # Регистр буквы в номере не важен.
+        ("крр022422нп", "П", "Геологическое изучение"),
+    ],
+)
+def test_vid_rabot_from_last_letter(number: str, code: str, name: str) -> None:
+    df = transform(_table([{**DEFAULT_ROW, "Лицензия": number}]))
+
+    assert df.loc[0, "vid_rabot"] == code
+    assert df.loc[0, "vid_rabot_name"] == name
+
+
+def test_vid_rabot_follows_license_number() -> None:
+    df = transform(_table([DEFAULT_ROW]))
+    columns = list(df.columns)
+
+    assert columns[columns.index("license_number") + 1] == "vid_rabot"
+    assert columns[columns.index("vid_rabot") + 1] == "vid_rabot_name"
+    assert not any("vid_rabot" in problem for problem in validate(df))
+
+
+def test_vid_rabot_is_empty_on_empty_result() -> None:
+    df = transform(parse_table(make_body([], record_count=0)))
+
+    assert list(df.columns[:3]) == ["license_number", "vid_rabot", "vid_rabot_name"]
+
+
 def test_cat_type_code_is_optional() -> None:
     row = {
         **DEFAULT_ROW,
@@ -102,7 +137,10 @@ def test_extended_columns_follow_basic() -> None:
     assert list(df.columns) == list(FIELD_ORDER) + list(EXTENDED_FIELD_ORDER)
     assert df.loc[0, "owner_full"] == DEFAULT_EXTENDED_ROW["Пользователь недр, ИНН и ОГРН"]
     assert df.loc[0, "agency"] == "Приволжскнедра"
-    assert df.loc[0, "area_status"] == "Участок недр, не относящийся к участкам недр федерального значения"
+    assert (
+        df.loc[0, "area_status"]
+        == "Участок недр, не относящийся к участкам недр федерального значения"
+    )
 
 
 def test_extended_dates_are_parsed() -> None:

@@ -7,6 +7,10 @@
 * из ``prew_full``/``forw_full`` извлекаются номера связанных лицензий и их даты —
   сервер отдаёт их HTML-ссылками вида ``<a ...>ТОМ01981ПД</a> от 19.06.2015``;
 * владелец недр очищается от ИНН/ОГРН, организационно-правовая форма сокращается;
+* вид работ (``vid_rabot``) определяется по последней букве номера лицензии, его
+  расшифровка пишется рядом (``vid_rabot_name``): ``П`` — геологическое изучение,
+  ``Р`` — совмещённое пользование, ``Э`` — разведка и добыча, ``Д`` — другие виды
+  работ (сюда же попадают незнакомые коды);
 * лицензии связываются в цепочки переоформлений: у каждой есть корневая лицензия
   (``chain``), шаг в цепочке (``chain_step``) и длина цепочки (``chain_length``),
   поэтому видно всю историю выдачи по одному участку — от первой лицензии до
@@ -27,6 +31,7 @@ from typing import Final, NamedTuple
 import pandas as pd
 
 from .errors import DataError
+from .transform import vid_rabot_columns
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +118,8 @@ POINT_FIELDS: Final[tuple[str, ...]] = tuple(
 #: Колонки листа «Лицензии».
 LICENSE_FIELDS: Final[tuple[str, ...]] = (
     "license_number",
+    "vid_rabot",
+    "vid_rabot_name",
     "reg_date",
     "year",
     "status",
@@ -289,6 +296,7 @@ def prepare(page: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "license_number": page["license_number"],
+            **vid_rabot_columns(page["license_number"]),
             "reg_date": page["reg_date"],
             "year": page["reg_date"].dt.year.astype("int16"),
             "status": page["status"],

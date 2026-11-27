@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from typing import Final
 from urllib.parse import parse_qs, urlsplit
 
 import pandas as pd
@@ -14,9 +15,12 @@ from .query import TITLE_TO_FIELD
 
 log = logging.getLogger(__name__)
 
-#: Порядок колонок в итоговой таблице.
+#: Порядок колонок в итоговой таблице. ``vid_rabot`` и ``vid_rabot_name`` —
+#: не колонки дашборда, а вычисляемый вид работ (см. :func:`vid_rabot_columns`).
 FIELD_ORDER: tuple[str, ...] = (
     "license_number",
+    "vid_rabot",
+    "vid_rabot_name",
     "reg_date",
     "year",
     "month",
@@ -57,12 +61,38 @@ EXTENDED_FIELD_ORDER: tuple[str, ...] = (
 #: Дополнительные поля-даты: приводим к datetime, пустые значения — NaT.
 EXTENDED_DATE_FIELDS: tuple[str, ...] = ("date_stop", "date_end")
 
+#: Виды работ по последней букве номера лицензии: ``КРР022422НП`` -> ``П``,
+#: ``ЧЕЛ00441ОЭ`` -> ``Э``. Код, которого нет в словаре, считается «другим»
+#: видом работ (:data:`VID_RABOT_OTHER`).
+VID_RABOT: Final[dict[str, str]] = {
+    "П": "Геологическое изучение",
+    "Р": "Совмещённое пользование (изучение, разведка, добыча)",
+    "Э": "Разведка и добыча",
+    "Д": "Другие виды работ",
+}
+
+#: Код вида работ для лицензий с незнакомой последней буквой.
+VID_RABOT_OTHER: Final = "Д"
+
+#: Последняя кириллическая буква номера лицензии — код вида работ.
+LAST_LETTER_PATTERN: Final = r"([А-ЯЁ])(?=[^А-ЯЁ]*$)"
+
 #: Колонки, которые не должны быть пустыми. ``cat_type_code`` не входит:
-#: в части ссылок АСЛН этого параметра нет.
-REQUIRED_FIELDS: tuple[str, ...] = tuple(f for f in FIELD_ORDER if f != "cat_type_code")
+#: в части ссылок АСЛН этого параметра нет. ``vid_rabot``/``vid_rabot_name``
+#: тоже не проверяются: они вычисляются и заполняются всегда.
+REQUIRED_FIELDS: tuple[str, ...] = tuple(
+    f for f in FIELD_ORDER if f not in ("cat_type_code", "vid_rabot", "vid_rabot_name")
+)
 
 #: Поля, которые вычисляются из ответа API, а не приходят готовыми.
-DERIVED_FIELDS: tuple[str, ...] = ("year", "month", "asln_id", "cat_type_code")
+DERIVED_FIELDS: tuple[str, ...] = (
+    "vid_rabot",
+    "vid_rabot_name",
+    "year",
+    "month",
+    "asln_id",
+    "cat_type_code",
+)
 
 
 def _ordered_fields(columns: Iterable[str]) -> tuple[str, ...]:
@@ -95,12 +125,31 @@ def _asln_params(link: object) -> dict[str, str]:
     return {key: values[0] for key, values in query.items() if values}
 
 
+def vid_rabot_columns(numbers: pd.Series) -> dict[str, pd.Series]:
+    """Код вида работ и его расшифровка по последней букве номера лицензии.
+
+    В государственном регистрационном номере последняя буква — код вида работ:
+    ``КРР022422НП`` -> ``П`` («Геологическое изучение»), ``ЧЕЛ00441ОЭ`` -> ``Э``
+    («Разведка и добыча»). Буквы, которых нет в :data:`VID_RABOT`, и номера без
+    буквенного хвоста относятся к «другим видам работ» (``Д``).
+    """
+    last = numbers.astype("string").str.upper().str.extract(LAST_LETTER_PATTERN, expand=False)
+    code = last.where(last.isin(list(VID_RABOT)), VID_RABOT_OTHER).astype("string")
+    return {
+        "vid_rabot": code,
+        "vid_rabot_name": code.map(VID_RABOT).astype("string"),
+    }
+
+
 def transform(table: RawTable) -> pd.DataFrame:
     """Собрать итоговый DataFrame: переименование, даты, производные поля."""
     df = to_dataframe(table)
     if df.empty:
         log.warning("API вернул пустую выборку")
         return df.reindex(columns=_ordered_fields({*df.columns, *DERIVED_FIELDS}))
+
+    for name, values in vid_rabot_columns(df["license_number"]).items():
+        df[name] = values
 
     reg_date = pd.to_datetime(df["reg_date"], format="%Y-%m-%d", errors="coerce")
     broken = int(reg_date.isna().sum())

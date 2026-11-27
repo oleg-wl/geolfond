@@ -191,6 +191,21 @@ def test_prepare_drops_heavy_coords() -> None:
     assert prepared.loc[0, "inn"] == "1234567890"
 
 
+def test_prepare_adds_vid_rabot() -> None:
+    prepared = prepare(frame([{"license_number": "ХМН01234НР"}]))
+
+    assert list(LICENSE_FIELDS[:3]) == ["license_number", "vid_rabot", "vid_rabot_name"]
+    assert prepared.loc[0, "vid_rabot"] == "Р"
+    assert prepared.loc[0, "vid_rabot_name"].startswith("Совмещённое пользование")
+
+
+def test_build_history_keeps_vid_rabot() -> None:
+    licenses, _ = build_history([frame([{}])])
+
+    assert licenses.loc[0, "vid_rabot"] == "Э"
+    assert licenses.loc[0, "vid_rabot_name"] == "Разведка и добыча"
+
+
 def test_prepare_requires_extended_columns() -> None:
     page = frame([{}]).drop(columns=["coords"])
 
